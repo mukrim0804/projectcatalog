@@ -98,6 +98,26 @@ class PosController extends Controller
         $sandboxToken = $this->sandboxService->resolveSandboxToken($request);
         $this->sandboxService->ensureSeeded($sandboxToken);
 
+        if ($this->sandboxService->isTransactionQuotaExceeded($sandboxToken)) {
+            $maxTx = (int) config('pos.max_transactions_per_sandbox', 50);
+
+            return response()->json([
+                'success' => false,
+                'message' => "Batas maksimal {$maxTx} transaksi pada sesi sandbox ini tercapai. Klik Reset Demo untuk mulai sesi bersih.",
+                'meta' => [
+                    'action' => 'QUOTA-GUARD',
+                    'duration_ms' => 0.2,
+                    'trace' => [
+                        [
+                            'step' => 'SANDBOX QUOTA GUARD (HTTP 429)',
+                            'status' => 'error',
+                            'detail' => "Sesi {$sandboxToken} mencapai batas {$maxTx} transaksi — klik Reset Demo untuk membersihkan DB",
+                        ],
+                    ],
+                ],
+            ], 429);
+        }
+
         $validated = $request->validated();
 
         try {
@@ -151,6 +171,27 @@ class PosController extends Controller
     public function reset(Request $request): JsonResponse
     {
         $sandboxToken = $this->sandboxService->resolveSandboxToken($request);
+
+        $remainingCooldown = $this->sandboxService->checkResetCooldown($sandboxToken);
+        if ($remainingCooldown !== null) {
+            return response()->json([
+                'success' => false,
+                'message' => "Cooldown anti-spam aktif. Tunggu {$remainingCooldown} detik sebelum menekan Reset Demo lagi.",
+                'retry_after' => $remainingCooldown,
+                'meta' => [
+                    'action' => 'COOLDOWN-429',
+                    'duration_ms' => 0.1,
+                    'trace' => [
+                        [
+                            'step' => 'RESET COOLDOWN GUARD (HTTP 429)',
+                            'status' => 'error',
+                            'detail' => "Reset berulang terlalu cepat pada {$sandboxToken} — tunggu {$remainingCooldown} detik",
+                        ],
+                    ],
+                ],
+            ], 429, ['Retry-After' => (string) $remainingCooldown]);
+        }
+
         $resetMeta = $this->sandboxService->resetSandbox($sandboxToken);
         $freshState = $this->sandboxService->getState($sandboxToken);
 
