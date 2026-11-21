@@ -635,7 +635,7 @@
         setProofBusy(true, 'COMMITTING...');
 
         try {
-            const { ok, data } = await postJson(endpoints.checkout, {
+            const { ok, status, data } = await postJson(endpoints.checkout, {
                 items: itemsPayload,
                 payment_method: appState.paymentMethod,
                 cash_received: appState.paymentMethod === 'Tunai' ? cashVal : null,
@@ -678,6 +678,22 @@
                     data.meta?.trace || [],
                     false
                 );
+            } else if (status === 429) {
+                showAlert(
+                    'warning',
+                    'ANTI-SPAM GUARD (HTTP 429)',
+                    data.message || 'Terlalu banyak permintaan checkout dalam waktu singkat. Tunggu beberapa detik.'
+                );
+
+                appendTraceLogs(
+                    data.meta?.action || 'RATE-LIMITED',
+                    data.meta?.duration_ms || 0,
+                    data.meta?.trace || [
+                        { step: 'RATE LIMITER (429)', status: 'error', detail: data.message || 'Too Many Requests' },
+                    ],
+                    true
+                );
+                setProofExpanded(true);
             } else {
                 // Atomic rollback or validation rejection
                 renderSummary();
@@ -766,7 +782,7 @@
         setProofBusy(true, 'RESETTING...');
 
         try {
-            const { ok, data } = await postJson(endpoints.reset, {});
+            const { ok, status, data } = await postJson(endpoints.reset, {});
             if (ok && data?.data?.state) {
                 appState.pos = data.data.state;
                 appState.cart.clear();
@@ -796,6 +812,22 @@
                     data.meta?.trace || [],
                     false
                 );
+            } else if (status === 429) {
+                showAlert(
+                    'warning',
+                    'COOLDOWN ANTI-SPAM (HTTP 429)',
+                    data.message || 'Tunggu beberapa detik sebelum menekan Reset Demo lagi.'
+                );
+
+                appendTraceLogs(
+                    data.meta?.action || 'RATE-LIMITED',
+                    data.meta?.duration_ms || 0,
+                    data.meta?.trace || [
+                        { step: 'RESET GUARD (429)', status: 'error', detail: data.message || 'Cooldown aktif' },
+                    ],
+                    true
+                );
+                setProofExpanded(true);
             }
         } catch (err) {
             showAlert('error', 'RESET GAGAL', 'Gagal mereset data demo.');
