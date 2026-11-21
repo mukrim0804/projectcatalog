@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\TransactionItem;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -14,30 +15,57 @@ class PosSandboxService
     public const SESSION_KEY = 'pos_sandbox_token';
 
     /**
-     * Resolve Zero-Auth guest sandbox token automatically via session or header.
+     * Resolve Zero-Auth guest sandbox token safely with anti-bot flood protection.
      */
     public function resolveSandboxToken(Request $request): string
     {
-        $headerToken = trim((string) $request->header('X-Sandbox-Token', ''));
-        if ($headerToken !== '') {
-            return preg_replace('/[^A-Za-z0-9_-]/', '', substr($headerToken, 0, 32)) ?: 'default';
+        // Only honor arbitrary X-Sandbox-Token headers outside production (tests/local) or if explicitly enabled.
+        $allowHeaderToken = ! app()->isProduction() || (bool) config('pos.allow_header_token', false);
+        if ($allowHeaderToken) {
+            $headerToken = trim((string) $request->header('X-Sandbox-Token', ''));
+            if ($headerToken !== '') {
+                return preg_replace('/[^A-Za-z0-9_-]/', '', substr($headerToken, 0, 32)) ?: 'default';
+            }
         }
+
+        $ipHash = substr(hash('sha256', (string) $request->ip()), 0, 12);
 
         if ($request->hasSession()) {
             $token = (string) $request->session()->get(self::SESSION_KEY, '');
-            if ($token === '') {
-                $token = 'SBX-'.strtoupper(Str::random(6));
-                $request->session()->put(self::SESSION_KEY, $token);
+            if ($token !== '') {
+                return $token;
             }
+
+            // Anti-bot guard: stop cookie-less Python/cURL GET floods from minting infinite DB sandboxes.
+            $maxPerIp = max(1, (int) config('pos.max_new_sandboxes_per_ip', 3));
+            $windowSeconds = max(60, (int) config('pos.ip_sandbox_window_minutes', 30) * 60);
+            $countKey = "pos:ip-seed-count:{$ipHash}";
+            $lastTokenKey = "pos:ip-last-token:{$ipHash}";
+
+            $issuedCount = (int) Cache::get($countKey, 0);
+            $cachedLastToken = (string) Cache::get($lastTokenKey, '');
+
+            if ($issuedCount >= $maxPerIp && $cachedLastToken !== '') {
+                $request->session()->put(self::SESSION_KEY, $cachedLastToken);
+
+                return $cachedLastToken;
+            }
+
+            $token = 'SBX-'.strtoupper(Str::random(6));
+            $request->session()->put(self::SESSION_KEY, $token);
+
+            Cache::put($countKey, $issuedCount + 1, $windowSeconds);
+            Cache::put($lastTokenKey, $token, $windowSeconds);
 
             return $token;
         }
 
-        return 'SBX-PUBLIC';
+        // Stateless production fallback: bind to IP hash so bots cannot spawn unbounded tokens.
+        return 'SBX-IP-'.strtoupper(substr($ipHash, 0, 6));
     }
 
     /**
-     * Auto-seed sandbox data on first access if empty.
+     * Auto-seed sandbox data on first access if empty + opportunistic stale sandbox cleanup.
      *
      * @return array{seeded: bool, trace: array<int, array<string, mixed>>, duration_ms: float}
      */
@@ -53,6 +81,8 @@ class PosSandboxService
             ];
         }
 
+        $this->pruneStaleSandboxes(force: false);
+
         return $this->seedFreshDataset($sandboxToken, 'AUTO-SEED');
     }
 
@@ -64,6 +94,108 @@ class PosSandboxService
     public function resetSandbox(string $sandboxToken): array
     {
         return $this->seedFreshDataset($sandboxToken, 'RESET-DEMO');
+    }
+
+    /**
+     * Enforce a short cooldown between consecutive Reset Demo actions on the same sandbox.
+     * Returns remaining seconds if blocked, or null if allowed.
+     */
+    public function checkResetCooldown(string $sandboxToken): ?int
+    {
+        $cooldownSeconds = (int) config('pos.reset_cooldown_seconds', 5);
+        if ($cooldownSeconds <= 0) {
+            return null;
+        }
+
+        $cacheKey = 'pos:reset-cooldown:'.sha1($sandboxToken);
+        $expiresAt = Cache::get($cacheKey);
+
+        if (is_int($expiresAt) && $expiresAt > time()) {
+            return max(1, $expiresAt - time());
+        }
+
+        Cache::put($cacheKey, time() + $cooldownSeconds, $cooldownSeconds);
+
+        return null;
+    }
+
+    /**
+     * Prevent a single sandbox from accumulating unbounded transaction rows.
+     */
+    public function isTransactionQuotaExceeded(string $sandboxToken): bool
+    {
+        $maxTx = max(5, (int) config('pos.max_transactions_per_sandbox', 50));
+
+        return Transaction::where('sandbox_token', $sandboxToken)->count() >= $maxTx;
+    }
+
+    /**
+     * Prune expired sandboxes (> TTL hours) and enforce a hard global cap on active sandboxes.
+     * Runs opportunistically (throttled via Cache) so DB storage stays bounded without needing cron.
+     */
+    public function pruneStaleSandboxes(bool $force = false, ?int $ttlHours = null): int
+    {
+        if (! $force) {
+            // Run at most once every 10 minutes automatically.
+            if (! Cache::add('pos:prune-lock', 1, 600)) {
+                return 0;
+            }
+        }
+
+        $effectiveTtl = max(1, $ttlHours ?? (int) config('pos.sandbox_ttl_hours', 24));
+        $cutoff = now()->subHours($effectiveTtl);
+
+        // 1) Collect sandboxes whose newest product/transaction activity is older than TTL.
+        $expiredTokens = DB::table('products')
+            ->select('sandbox_token', DB::raw('MAX(updated_at) as last_active'))
+            ->where('sandbox_token', '!=', 'SBX-PUBLIC')
+            ->groupBy('sandbox_token')
+            ->having('last_active', '<', $cutoff)
+            ->pluck('sandbox_token')
+            ->all();
+
+        $deletedCount = 0;
+        if ($expiredTokens !== []) {
+            $deletedCount += $this->deleteSandboxes($expiredTokens);
+        }
+
+        // 2) Enforce hard global cap on active sandboxes by evicting the oldest ones first.
+        $maxActive = max(5, (int) config('pos.max_active_sandboxes', 60));
+        $activeTokens = DB::table('products')
+            ->select('sandbox_token', DB::raw('MAX(updated_at) as last_active'))
+            ->where('sandbox_token', '!=', 'SBX-PUBLIC')
+            ->groupBy('sandbox_token')
+            ->orderByDesc('last_active')
+            ->pluck('sandbox_token')
+            ->all();
+
+        if (count($activeTokens) > $maxActive) {
+            $overflowTokens = array_slice($activeTokens, $maxActive);
+            $deletedCount += $this->deleteSandboxes($overflowTokens);
+        }
+
+        return $deletedCount;
+    }
+
+    /**
+     * @param  array<int, string>  $tokens
+     */
+    private function deleteSandboxes(array $tokens): int
+    {
+        if ($tokens === []) {
+            return 0;
+        }
+
+        DB::transaction(function () use ($tokens): void {
+            $txIds = Transaction::whereIn('sandbox_token', $tokens)->pluck('id');
+            if ($txIds->isNotEmpty()) {
+                TransactionItem::whereIn('transaction_id', $txIds)->delete();
+                Transaction::whereIn('id', $txIds)->delete();
+            }
+            Product::whereIn('sandbox_token', $tokens)->delete();
+        });
+
+        return count($tokens);
     }
 
     /**
