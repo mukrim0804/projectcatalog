@@ -1,0 +1,56 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+.env.backup
+.env.production
+/auth.json
+/storage/*.key
+*.pem
+*.key
+
+# Local Database & Dumps
+/database/*.sqlite
+/database/*.sqlite-journal
+/database/*.sqlite-shm
+/database/*.sqlite-wal
+*.sql
+*.sql.gz
+
+# Dependencies & Build Outputs
+/vendor
+/node_modules
+/public/build
+/public/hot
+/public/storage
+/public/fonts-manifest.dev.json
+
+# Logs, Cache & Test Artifacts
+*.log
+/storage/logs/*.log
+/storage/pail
+/.phpunit.cache
+.phpunit.result.cache
+
+# Deployment Archives & Staging
+/deploy_cpanel
+*.zip
+
+# IDE, OS & Local Agent Tooling
+/.claude
+/.codex
+/.cursor/
+/.idea
+/.nova
+/.vscode
+/.zed
+/.mcp.json
+/boost.json
+/CLAUDE.md
+/AGENTS.md
+.phpactor.json
+_ide_helper.php
+Homestead.json
+Homestead.yaml
+.DS_Store
+Thumbs.db
