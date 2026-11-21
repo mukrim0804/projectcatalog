@@ -418,6 +418,6 @@
     <script>
         window.__POS_BOOTSTRAP__ = @json($bootstrapPayload);
     </script>
-    <script src="{{ asset('js/pos.js') }}?v=1" defer></script>
+    <script src="{{ asset('js/pos.js') }}?v=2" defer></script>
 </body>
 </html>
