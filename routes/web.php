@@ -4,6 +4,9 @@ use App\Http\Controllers\PosController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [PosController::class, 'index'])->name('pos.index');
+Route::get('/lang/{locale}', [PosController::class, 'switchLocale'])
+    ->whereIn('locale', ['id', 'en'])
+    ->name('locale.switch');
 
 Route::prefix('pos')->name('pos.')->group(function (): void {
     Route::get('/state', [PosController::class, 'state'])
