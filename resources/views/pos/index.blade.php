@@ -1,45 +1,64 @@
+@php
+    $currentLocale = app()->getLocale();
+    $categoryLabels = __('pos.catalog.categories');
+@endphp
 <!DOCTYPE html>
-<html lang="id">
+<html lang="{{ $currentLocale }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Kasir UMKM (Mini POS) — Atomic Transaction &amp; Zero-Auth Sandbox</title>
-    <meta name="description" content="Live demo Aplikasi Kasir UMKM (Mini POS) berbasis Laravel dengan pola Zero-Auth Sandbox, atomic database transaction, row-level locking, price snapshot, dan laporan omzet harian real-time.">
+    <title>{{ __('pos.meta.title') }}</title>
+    <meta name="description" content="{{ __('pos.meta.description') }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ asset('css/pos.css') }}?v=2">
+    <link rel="stylesheet" href="{{ asset('css/pos.css') }}?v=3">
 </head>
 <body>
     {{-- Top Register Header --}}
     <header class="pos-header">
         <div class="pos-header-inner">
             <div class="brand-group">
-                <span class="brand-tag mono">MINI POS · UMKM</span>
+                <span class="brand-tag mono">{{ __('pos.header.brand_tag') }}</span>
                 <div class="brand-copy">
-                    <h1 class="brand-title">Kasir UMKM</h1>
-                    <p class="brand-sub">Atomic Checkout · Row-Level Lock · Price Snapshot</p>
+                    <h1 class="brand-title">{{ __('pos.header.brand_title') }}</h1>
+                    <p class="brand-sub">{{ __('pos.header.brand_sub') }}</p>
                 </div>
             </div>
 
             <div class="header-actions">
-                <span class="sandbox-pill mono" title="Token sesi tamu otomatis tanpa registrasi/login">
+                <span class="sandbox-pill mono" title="{{ __('pos.header.sandbox_title') }}">
                     <span class="pill-dot" aria-hidden="true"></span>
-                    <span>ZERO-AUTH</span>
+                    <span>{{ __('pos.header.sandbox_label') }}</span>
                     <span class="pill-sep">/</span>
                     <strong id="sandboxTokenLabel">{{ $initialState['sandbox_token'] }}</strong>
                 </span>
 
+                <nav class="lang-switch mono" aria-label="{{ __('pos.header.language_switcher') }}">
+                    <a
+                        href="{{ route('locale.switch', ['locale' => 'id']) }}"
+                        class="lang-opt {{ $currentLocale === 'id' ? 'is-active' : '' }}"
+                        aria-current="{{ $currentLocale === 'id' ? 'true' : 'false' }}"
+                        hreflang="id"
+                    >ID</a>
+                    <a
+                        href="{{ route('locale.switch', ['locale' => 'en']) }}"
+                        class="lang-opt {{ $currentLocale === 'en' ? 'is-active' : '' }}"
+                        aria-current="{{ $currentLocale === 'en' ? 'true' : 'false' }}"
+                        hreflang="en"
+                    >EN</a>
+                </nav>
+
                 <div class="header-btn-row">
-                    <button type="button" id="btnOpenHistory" class="btn-tactile btn-neutral" title="Lihat riwayat transaksi & price snapshot hari ini">
-                        Riwayat (<span id="historyCountBadge" class="mono">{{ count($initialState['recent_transactions']) }}</span>)
+                    <button type="button" id="btnOpenHistory" class="btn-tactile btn-neutral" title="{{ __('pos.header.history_title') }}">
+                        {{ __('pos.header.history_btn') }} (<span id="historyCountBadge" class="mono">{{ count($initialState['recent_transactions']) }}</span>)
                     </button>
-                    <button type="button" id="btnSimulateRollback" class="btn-tactile btn-terracotta" title="Kirim transaksi melebihi stok untuk membuktikan DB ROLLBACK atomik">
-                        Uji Rollback
+                    <button type="button" id="btnSimulateRollback" class="btn-tactile btn-terracotta" title="{{ __('pos.header.rollback_title') }}">
+                        {{ __('pos.header.rollback_btn') }}
                     </button>
-                    <button type="button" id="btnResetDemo" class="btn-tactile btn-ink" title="Kembalikan stok dan laporan harian ke data awal">
-                        Reset Demo
+                    <button type="button" id="btnResetDemo" class="btn-tactile btn-ink" title="{{ __('pos.header.reset_title') }}">
+                        {{ __('pos.header.reset_btn') }}
                     </button>
                 </div>
             </div>
@@ -48,58 +67,58 @@
 
     <main class="pos-shell">
         {{-- Top Daily Summary Metrics (Same Screen — No Page Switching) --}}
-        <section class="summary-strip" aria-label="Ringkasan Laporan Harian">
+        <section class="summary-strip" aria-label="{{ __('pos.summary.aria_label') }}">
             <article class="metric-card" id="cardRevenue">
                 <div class="metric-head">
-                    <span class="metric-label">OMZET HARI INI</span>
+                    <span class="metric-label">{{ __('pos.summary.revenue_label') }}</span>
                     <span class="metric-delta mono" id="revenueDelta" aria-live="polite"></span>
                 </div>
                 <p class="metric-value mono" id="metricRevenue">
                     Rp {{ number_format($initialState['summary']['today_revenue'], 0, ',', '.') }}
                 </p>
-                <p class="metric-foot">Akumulasi nota lunas hari ini (price snapshot terjaga)</p>
+                <p class="metric-foot">{{ __('pos.summary.revenue_foot') }}</p>
             </article>
 
             <article class="metric-card" id="cardTxCount">
                 <div class="metric-head">
-                    <span class="metric-label">TRANSAKSI BERHASIL</span>
+                    <span class="metric-label">{{ __('pos.summary.tx_label') }}</span>
                     <span class="metric-delta mono" id="txCountDelta" aria-live="polite"></span>
                 </div>
                 <p class="metric-value mono" id="metricTxCount">
-                    {{ $initialState['summary']['today_transactions'] }} <span class="metric-unit">nota</span>
+                    {{ $initialState['summary']['today_transactions'] }} <span class="metric-unit">{{ __('pos.summary.tx_unit') }}</span>
                 </p>
-                <p class="metric-foot">Setiap nota dibungkus <code class="mono">DB::transaction</code></p>
+                <p class="metric-foot">{{ __('pos.summary.tx_foot_prefix') }} <code class="mono">DB::transaction</code></p>
             </article>
 
             <article class="metric-card metric-card-wide" id="cardTopProduct">
                 <div class="metric-head">
-                    <span class="metric-label">PRODUK TERLARIS HARI INI</span>
+                    <span class="metric-label">{{ __('pos.summary.top_label') }}</span>
                     <span class="metric-sku mono" id="metricTopSku">
                         {{ $initialState['summary']['top_product']['sku'] ?? '—' }}
                     </span>
                 </div>
                 <p class="metric-value metric-value-text" id="metricTopName">
-                    {{ $initialState['summary']['top_product']['name'] ?? 'Belum ada penjualan' }}
+                    {{ $initialState['summary']['top_product']['name'] ?? __('pos.summary.top_empty_name') }}
                 </p>
                 <p class="metric-foot mono" id="metricTopQty">
                     @if ($initialState['summary']['top_product'])
-                        {{ $initialState['summary']['top_product']['total_qty'] }} unit terjual · Rp {{ number_format($initialState['summary']['top_product']['total_revenue'], 0, ',', '.') }}
+                        {{ $initialState['summary']['top_product']['total_qty'] }} {{ __('pos.summary.top_sold_unit') }} · Rp {{ number_format($initialState['summary']['top_product']['total_revenue'], 0, ',', '.') }}
                     @else
-                        0 unit terjual hari ini
+                        {{ __('pos.summary.top_empty_foot') }}
                     @endif
                 </p>
             </article>
         </section>
 
         {{-- 3-Step HR Guide Banner --}}
-        <section class="guide-banner" aria-label="Panduan Uji Singkat">
-            <span class="guide-kicker mono">UJI CEPAT 30 DETIK</span>
+        <section class="guide-banner" aria-label="{{ __('pos.guide.aria_label') }}">
+            <span class="guide-kicker mono">{{ __('pos.guide.kicker') }}</span>
             <p class="guide-text">
-                <span class="guide-step"><strong class="mono">1.</strong> Pilih item ke keranjang</span>
+                <span class="guide-step"><strong class="mono">1.</strong> {{ __('pos.guide.step_1') }}</span>
                 <span class="guide-arrow" aria-hidden="true">→</span>
-                <span class="guide-step"><strong class="mono">2.</strong> Klik Bayar</span>
+                <span class="guide-step"><strong class="mono">2.</strong> {{ __('pos.guide.step_2') }}</span>
                 <span class="guide-arrow" aria-hidden="true">→</span>
-                <span class="guide-step"><strong class="mono">3.</strong> Amati stok otomatis berkurang &amp; omzet harian bertambah</span>
+                <span class="guide-step"><strong class="mono">3.</strong> {{ __('pos.guide.step_3') }}</span>
             </p>
         </section>
 
@@ -109,45 +128,45 @@
                 <strong id="posAlertTitle" class="pos-alert-title"></strong>
                 <span id="posAlertMessage" class="pos-alert-message"></span>
             </div>
-            <button type="button" id="posAlertClose" class="pos-alert-close" aria-label="Tutup notifikasi">×</button>
+            <button type="button" id="posAlertClose" class="pos-alert-close" aria-label="{{ __('pos.alert.close_aria') }}">×</button>
         </div>
 
         {{-- Single-Screen Split View: Left Catalog Grid | Right Thermal Receipt Paper --}}
         <div class="pos-split">
             {{-- LEFT: Product Catalog --}}
-            <section class="catalog-section" aria-label="Katalog Produk">
+            <section class="catalog-section" aria-label="{{ __('pos.catalog.aria_label') }}">
                 <div class="catalog-toolbar">
-                    <div class="category-tabs" id="categoryTabs" role="tablist" aria-label="Filter Kategori Produk">
-                        <button type="button" role="tab" class="cat-tab active" data-category="ALL">Semua</button>
+                    <div class="category-tabs" id="categoryTabs" role="tablist" aria-label="{{ __('pos.catalog.filter_aria') }}">
+                        <button type="button" role="tab" class="cat-tab active" data-category="ALL">{{ __('pos.catalog.all_categories') }}</button>
                         @foreach ($initialState['categories'] as $category)
-                            <button type="button" role="tab" class="cat-tab" data-category="{{ $category }}">{{ $category }}</button>
+                            <button type="button" role="tab" class="cat-tab" data-category="{{ $category }}">{{ $categoryLabels[$category] ?? $category }}</button>
                         @endforeach
                     </div>
 
                     <div class="catalog-search-wrap">
-                        <label for="catalogSearch" class="sr-only">Cari nama produk atau SKU</label>
+                        <label for="catalogSearch" class="sr-only">{{ __('pos.catalog.search_label') }}</label>
                         <input
                             type="search"
                             id="catalogSearch"
                             class="catalog-search"
-                            placeholder="Cari SKU atau nama produk..."
+                            placeholder="{{ __('pos.catalog.search_placeholder') }}"
                             autocomplete="off"
                         >
                     </div>
                 </div>
 
-                <div class="stock-legend mono" aria-label="Legenda Status Stok">
+                <div class="stock-legend mono" aria-label="{{ __('pos.catalog.legend_aria') }}">
                     <span class="legend-item">
                         <span class="status-dot dot-available"></span>
-                        Tersedia (<span id="countAvailable">{{ $initialState['stock_counts']['available'] }}</span>)
+                        {{ __('pos.catalog.legend_available') }} (<span id="countAvailable">{{ $initialState['stock_counts']['available'] }}</span>)
                     </span>
                     <span class="legend-item">
                         <span class="status-dot dot-low"></span>
-                        Menipis 1–3 (<span id="countLow">{{ $initialState['stock_counts']['low'] }}</span>)
+                        {{ __('pos.catalog.legend_low') }} (<span id="countLow">{{ $initialState['stock_counts']['low'] }}</span>)
                     </span>
                     <span class="legend-item">
                         <span class="status-dot dot-out"></span>
-                        Habis 0 (<span id="countOut">{{ $initialState['stock_counts']['out'] }}</span>)
+                        {{ __('pos.catalog.legend_out') }} (<span id="countOut">{{ $initialState['stock_counts']['out'] }}</span>)
                     </span>
                 </div>
 
@@ -164,19 +183,19 @@
                             <div class="product-card-top">
                                 <span class="product-sku mono">{{ $product['sku'] }}</span>
                                 <span class="stock-badge badge-{{ $product['stock_status'] }} mono">
-                                    STOK {{ $product['stock'] }} · {{ strtoupper($product['stock_label']) }}
+                                    {{ __('pos.catalog.stock_prefix') }} {{ $product['stock'] }} · {{ strtoupper($product['stock_label']) }}
                                 </span>
                             </div>
 
                             <div class="product-card-mid">
                                 <h2 class="product-name">{{ $product['name'] }}</h2>
-                                <span class="product-category">{{ $product['category'] }}</span>
+                                <span class="product-category">{{ $categoryLabels[$product['category']] ?? $product['category'] }}</span>
                             </div>
 
                             <div class="product-card-bottom">
                                 <span class="product-price mono">Rp {{ number_format($product['price'], 0, ',', '.') }}</span>
                                 <span class="product-cta mono">
-                                    {{ $product['stock'] > 0 ? '+ TAMBAH' : 'UJI TOLAK' }}
+                                    {{ $product['stock'] > 0 ? __('pos.catalog.cta_add') : __('pos.catalog.cta_test_reject') }}
                                 </span>
                             </div>
                         </button>
@@ -184,18 +203,18 @@
                 </div>
 
                 <div id="catalogEmptyState" class="catalog-empty" hidden>
-                    <p>Tidak ada produk yang cocok dengan filter pencarian.</p>
-                    <button type="button" id="btnClearFilter" class="btn-tactile btn-neutral">Tampilkan Semua</button>
+                    <p>{{ __('pos.catalog.empty_message') }}</p>
+                    <button type="button" id="btnClearFilter" class="btn-tactile btn-neutral">{{ __('pos.catalog.show_all') }}</button>
                 </div>
             </section>
 
             {{-- RIGHT: Interactive Thermal Receipt Paper (Desktop Sticky / Mobile Drawer) --}}
             <div id="receiptBackdrop" class="receipt-backdrop" hidden></div>
-            <aside id="receiptColumn" class="receipt-column" aria-label="Keranjang Belanja dan Struk Termal">
+            <aside id="receiptColumn" class="receipt-column" aria-label="{{ __('pos.receipt.aria_label') }}">
                 <div class="receipt-drawer-bar">
-                    <span class="mono">STRUK TERMAL &amp; CHECKOUT</span>
-                    <button type="button" id="btnCloseReceiptMobile" class="btn-drawer-close" aria-label="Tutup panel struk">
-                        Tutup ×
+                    <span class="mono">{{ __('pos.receipt.drawer_title') }}</span>
+                    <button type="button" id="btnCloseReceiptMobile" class="btn-drawer-close" aria-label="{{ __('pos.receipt.drawer_close_aria') }}">
+                        {{ __('pos.receipt.close') }}
                     </button>
                 </div>
 
@@ -203,11 +222,11 @@
                     <div class="receipt-paper" id="receiptPaper">
                         {{-- Thermal Receipt Store Header --}}
                         <div class="receipt-header">
-                            <p class="receipt-store">KEDAI &amp; TOKO UMKM NUSANTARA</p>
-                            <p class="receipt-meta mono">TERMINAL KASIR #01 · ZERO-AUTH SANDBOX</p>
+                            <p class="receipt-store">{{ __('pos.receipt.store_name') }}</p>
+                            <p class="receipt-meta mono">{{ __('pos.receipt.store_meta') }}</p>
                             <div class="receipt-dashed" aria-hidden="true"></div>
                             <div class="receipt-info-row mono">
-                                <span>NOTA: <strong id="receiptInvoiceLabel">DRAFT-KERANJANG</strong></span>
+                                <span>{{ __('pos.receipt.invoice_prefix') }} <strong id="receiptInvoiceLabel">{{ __('pos.receipt.draft_invoice') }}</strong></span>
                                 <span id="receiptDateLabel">{{ $initialState['server_time'] }}</span>
                             </div>
                             <div class="receipt-dashed" aria-hidden="true"></div>
@@ -216,9 +235,9 @@
                         {{-- MODE 1: ACTIVE CART --}}
                         <div id="cartView" class="receipt-body">
                             <div id="cartEmpty" class="cart-empty">
-                                <p class="cart-empty-code mono">[ KERANJANG KOSONG ]</p>
+                                <p class="cart-empty-code mono">{{ __('pos.receipt.empty_code') }}</p>
                                 <p class="cart-empty-hint">
-                                    Klik produk di katalog untuk menambah item ke struk. Coba juga klik produk <strong>Stok Habis (0)</strong> untuk menguji validasi penolakan.
+                                    {{ __('pos.receipt.empty_hint_before') }} <strong>{{ __('pos.receipt.empty_hint_strong') }}</strong> {{ __('pos.receipt.empty_hint_after') }}
                                 </p>
                             </div>
 
@@ -229,43 +248,43 @@
                             {{-- Totals --}}
                             <div class="receipt-totals mono">
                                 <div class="total-row">
-                                    <span>TOTAL ITEM</span>
-                                    <span id="cartTotalQty">0 unit</span>
+                                    <span>{{ __('pos.receipt.total_items') }}</span>
+                                    <span id="cartTotalQty">0 {{ __('pos.receipt.unit_label') }}</span>
                                 </div>
                                 <div class="total-row total-grand">
-                                    <span>TOTAL BAYAR</span>
+                                    <span>{{ __('pos.receipt.total_due') }}</span>
                                     <strong id="cartGrandTotal">Rp 0</strong>
                                 </div>
                             </div>
 
                             {{-- Payment Method --}}
                             <div class="payment-block">
-                                <span class="payment-label mono">METODE PEMBAYARAN</span>
-                                <div class="payment-methods" role="radiogroup" aria-label="Pilih Metode Pembayaran">
-                                    <button type="button" class="pay-opt active" data-method="Tunai" aria-checked="true">Tunai</button>
-                                    <button type="button" class="pay-opt" data-method="QRIS" aria-checked="false">QRIS</button>
-                                    <button type="button" class="pay-opt" data-method="Transfer" aria-checked="false">Transfer</button>
+                                <span class="payment-label mono">{{ __('pos.receipt.payment_method_label') }}</span>
+                                <div class="payment-methods" role="radiogroup" aria-label="{{ __('pos.receipt.payment_method_aria') }}">
+                                    <button type="button" class="pay-opt active" data-method="Tunai" aria-checked="true">{{ __('pos.receipt.methods.Tunai') }}</button>
+                                    <button type="button" class="pay-opt" data-method="QRIS" aria-checked="false">{{ __('pos.receipt.methods.QRIS') }}</button>
+                                    <button type="button" class="pay-opt" data-method="Transfer" aria-checked="false">{{ __('pos.receipt.methods.Transfer') }}</button>
                                 </div>
 
                                 <div id="cashQuickWrap" class="cash-quick-wrap">
                                     <div class="cash-input-row">
-                                        <label for="cashReceivedInput" class="mono">DITERIMA (RP)</label>
+                                        <label for="cashReceivedInput" class="mono">{{ __('pos.receipt.cash_received_label') }}</label>
                                         <input
                                             type="number"
                                             id="cashReceivedInput"
                                             class="cash-input mono"
                                             min="0"
                                             step="1000"
-                                            placeholder="Uang pas"
+                                            placeholder="{{ __('pos.receipt.cash_placeholder') }}"
                                         >
                                     </div>
                                     <div class="cash-presets mono">
-                                        <button type="button" class="cash-preset-btn" data-cash="exact">Uang Pas</button>
-                                        <button type="button" class="cash-preset-btn" data-cash="50000">Rp 50rb</button>
-                                        <button type="button" class="cash-preset-btn" data-cash="100000">Rp 100rb</button>
+                                        <button type="button" class="cash-preset-btn" data-cash="exact">{{ __('pos.receipt.cash_exact') }}</button>
+                                        <button type="button" class="cash-preset-btn" data-cash="50000">{{ __('pos.receipt.cash_50k') }}</button>
+                                        <button type="button" class="cash-preset-btn" data-cash="100000">{{ __('pos.receipt.cash_100k') }}</button>
                                     </div>
                                     <div class="change-row mono">
-                                        <span>KEMBALIAN</span>
+                                        <span>{{ __('pos.receipt.change_label') }}</span>
                                         <strong id="cashChangeDisplay">Rp 0</strong>
                                     </div>
                                 </div>
@@ -274,11 +293,11 @@
                             {{-- Primary Pay CTA --}}
                             <div class="checkout-actions">
                                 <button type="button" id="btnCheckout" class="btn-pay" disabled>
-                                    <span id="btnCheckoutLabel">PROSES BAYAR</span>
+                                    <span id="btnCheckoutLabel">{{ __('pos.receipt.pay_cta') }}</span>
                                     <span id="btnCheckoutAmount" class="mono">Rp 0</span>
                                 </button>
                                 <button type="button" id="btnClearCart" class="btn-clear-cart mono" hidden>
-                                    Kosongkan Keranjang
+                                    {{ __('pos.receipt.clear_cart') }}
                                 </button>
                             </div>
                         </div>
@@ -286,8 +305,8 @@
                         {{-- MODE 2: PAID DIGITAL RECEIPT WITH LUNAS STAMP --}}
                         <div id="paidReceiptView" class="receipt-body paid-receipt" hidden>
                             <div class="lunas-stamp-wrap">
-                                <div class="lunas-stamp mono" aria-label="Status Pembayaran Lunas">
-                                    LUNAS · COMMITTED
+                                <div class="lunas-stamp mono" aria-label="{{ __('pos.receipt.paid_stamp_aria') }}">
+                                    {{ __('pos.receipt.paid_stamp') }}
                                 </div>
                             </div>
 
@@ -297,41 +316,41 @@
 
                             <div class="receipt-totals mono">
                                 <div class="total-row total-grand">
-                                    <span>TOTAL LUNAS</span>
+                                    <span>{{ __('pos.receipt.total_paid') }}</span>
                                     <strong id="paidGrandTotal">Rp 0</strong>
                                 </div>
                                 <div class="total-row">
-                                    <span>METODE</span>
-                                    <span id="paidMethod">Tunai</span>
+                                    <span>{{ __('pos.receipt.method_label') }}</span>
+                                    <span id="paidMethod">{{ __('pos.receipt.methods.Tunai') }}</span>
                                 </div>
                                 <div class="total-row" id="paidCashRow">
-                                    <span>DITERIMA / KEMBALI</span>
+                                    <span>{{ __('pos.receipt.received_change_label') }}</span>
                                     <span id="paidCashSummary">Rp 0 / Rp 0</span>
                                 </div>
                             </div>
 
                             <div class="snapshot-note mono">
-                                ✓ Harga tiap item tersimpan sebagai <strong>unit_price snapshot</strong> di tabel <code>transaction_items</code>.
+                                {{ __('pos.receipt.snapshot_note_before') }} <strong>unit_price snapshot</strong> {{ __('pos.receipt.snapshot_note_middle') }} <code>transaction_items</code>.
                             </div>
 
                             <div class="paid-actions">
                                 <button type="button" id="btnNewTransaction" class="btn-tactile btn-emerald btn-block">
-                                    + Transaksi Baru
+                                    {{ __('pos.receipt.new_transaction') }}
                                 </button>
                                 <div class="paid-sub-actions">
                                     <button type="button" id="btnCopyReceipt" class="btn-tactile btn-neutral">
-                                        Salin Struk
+                                        {{ __('pos.receipt.copy_receipt') }}
                                     </button>
                                     <button type="button" id="btnPrintReceipt" class="btn-tactile btn-neutral">
-                                        Cetak
+                                        {{ __('pos.receipt.print_receipt') }}
                                     </button>
                                 </div>
                             </div>
                         </div>
 
                         <div class="receipt-footer mono">
-                            <p>*** TERIMA KASIH TELAH BERBELANJA ***</p>
-                            <p>ATOMIC POS · DB::TRANSACTION PROTECTED</p>
+                            <p>{{ __('pos.receipt.footer_thanks') }}</p>
+                            <p>{{ __('pos.receipt.footer_tag') }}</p>
                         </div>
                     </div>
 
@@ -354,27 +373,27 @@
     </main>
 
     {{-- Mobile Docked Checkout Bar (Consistent Retail Strip — No Floating Cart Icon) --}}
-    <div id="mobileCartBar" class="mobile-cart-bar" aria-label="Ringkasan Keranjang Mobile">
+    <div id="mobileCartBar" class="mobile-cart-bar" aria-label="{{ __('pos.mobile.cart_aria') }}">
         <div class="mobile-cart-meta">
-            <span class="mobile-cart-count mono" id="mobileCartCount">0 ITEM</span>
+            <span class="mobile-cart-count mono" id="mobileCartCount">0 {{ __('pos.mobile.item_unit') }}</span>
             <strong class="mobile-cart-total mono" id="mobileCartTotal">Rp 0</strong>
         </div>
         <div class="mobile-cart-actions">
-            <button type="button" id="btnToggleLogMobile" class="btn-mobile-log mono" aria-label="Buka System Log">
-                LOG
+            <button type="button" id="btnToggleLogMobile" class="btn-mobile-log mono" aria-label="{{ __('pos.mobile.log_aria') }}">
+                {{ __('pos.mobile.log_btn') }}
             </button>
             <button type="button" id="btnOpenReceiptMobile" class="btn-mobile-checkout">
-                Struk &amp; Bayar
+                {{ __('pos.mobile.receipt_pay_btn') }}
             </button>
         </div>
     </div>
 
     {{-- Corner Proof Indicator / System Log Panel --}}
-    <section id="proofPanel" class="proof-panel is-collapsed" aria-label="System Log dan Proof Indicator Backend">
+    <section id="proofPanel" class="proof-panel is-collapsed" aria-label="{{ __('pos.proof.aria_label') }}">
         <button type="button" id="proofToggle" class="proof-header mono" aria-expanded="false">
             <span class="proof-header-left">
                 <span id="proofLed" class="proof-led led-ok" aria-hidden="true"></span>
-                <span class="proof-title">SYSTEM LOG</span>
+                <span class="proof-title">{{ __('pos.proof.title') }}</span>
                 <span id="proofLastAction" class="proof-badge">{{ $initialSeeded ? 'AUTO-SEED' : 'READY' }}</span>
                 <span id="proofLatency" class="proof-latency">{{ number_format($initialDurationMs, 1) }}ms</span>
             </span>
@@ -392,10 +411,10 @@
 
             <div class="proof-footer">
                 <button type="button" id="btnProofSimulateRollback" class="btn-proof-action mono">
-                    Simulasi Over-Stock Rollback
+                    {{ __('pos.proof.simulate_rollback_btn') }}
                 </button>
                 <button type="button" id="btnProofClearLog" class="btn-proof-clear mono">
-                    Clear
+                    {{ __('pos.proof.clear_btn') }}
                 </button>
             </div>
         </div>
@@ -406,10 +425,10 @@
         <div class="modal-sheet">
             <div class="modal-header">
                 <div>
-                    <p class="modal-kicker mono">RELATIONAL DATA &amp; PRICE SNAPSHOT</p>
-                    <h2 id="historyModalTitle" class="modal-title">Riwayat Transaksi Hari Ini</h2>
+                    <p class="modal-kicker mono">{{ __('pos.history.kicker') }}</p>
+                    <h2 id="historyModalTitle" class="modal-title">{{ __('pos.history.title') }}</h2>
                 </div>
-                <button type="button" id="btnCloseHistory" class="btn-tactile btn-neutral">Tutup ×</button>
+                <button type="button" id="btnCloseHistory" class="btn-tactile btn-neutral">{{ __('pos.history.close') }}</button>
             </div>
             <div id="historyList" class="history-list"></div>
         </div>
@@ -417,7 +436,8 @@
 
     <script>
         window.__POS_BOOTSTRAP__ = @json($bootstrapPayload);
+        window.__I18N__ = @json($i18nPayload);
     </script>
-    <script src="{{ asset('js/pos.js') }}?v=2" defer></script>
+    <script src="{{ asset('js/pos.js') }}?v=3" defer></script>
 </body>
 </html>
