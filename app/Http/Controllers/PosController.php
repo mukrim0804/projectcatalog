@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\InsufficientStockException;
+use App\Http\Middleware\SetAppLocale;
 use App\Http\Requests\CheckoutRequest;
 use App\Services\PosCheckoutService;
 use App\Services\PosSandboxService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class PosController extends Controller
@@ -16,6 +18,37 @@ class PosController extends Controller
         private readonly PosSandboxService $sandboxService,
         private readonly PosCheckoutService $checkoutService,
     ) {}
+
+    /**
+     * Switch application locale, set shared mukrim_lang cookie, and redirect back without ?lang=.
+     */
+    public function switchLocale(Request $request, string $locale): RedirectResponse
+    {
+        $locale = in_array($locale, SetAppLocale::SUPPORTED_LOCALES, true) ? $locale : 'id';
+
+        SetAppLocale::queueLocaleCookie($request, $locale);
+
+        $previous = url()->previous();
+        $parsed = parse_url($previous);
+        $target = route('pos.index');
+
+        if (! empty($parsed['path']) && ! str_starts_with($parsed['path'], '/lang/')) {
+            $queryParams = [];
+            if (! empty($parsed['query'])) {
+                parse_str($parsed['query'], $queryParams);
+                unset($queryParams['lang']);
+            }
+
+            $base = (! empty($parsed['scheme']) && ! empty($parsed['host']))
+                ? $parsed['scheme'].'://'.$parsed['host'].(! empty($parsed['port']) ? ':'.$parsed['port'] : '')
+                : '';
+
+            $queryString = http_build_query($queryParams);
+            $target = $base.$parsed['path'].($queryString !== '' ? '?'.$queryString : '');
+        }
+
+        return redirect()->to($target);
+    }
 
     /**
      * Render the single-screen tactile Mini POS interface (Zero-Auth Sandbox).
@@ -32,7 +65,11 @@ class PosController extends Controller
                 [
                     'step' => 'SANDBOX READY',
                     'status' => 'ok',
-                    'detail' => "Sesi Zero-Auth aktif ({$sandboxToken}) · DB {$initialState['db_driver']} · {$initialState['stock_counts']['total']} SKU dimuat",
+                    'detail' => __('pos.api.sandbox_ready_detail', [
+                        'token' => $sandboxToken,
+                        'driver' => $initialState['db_driver'],
+                        'total' => $initialState['stock_counts']['total'],
+                    ]),
                 ],
             ];
 
@@ -51,6 +88,13 @@ class PosController extends Controller
             'endpoints' => $endpoints,
         ];
 
+        $i18nPayload = array_merge(__('pos.js'), [
+            'locale' => app()->getLocale(),
+            'categories' => __('pos.catalog.categories'),
+            'paymentMethods' => __('pos.receipt.methods'),
+            'stockLabels' => __('pos.stock'),
+        ]);
+
         return view('pos.index', [
             'initialState' => $initialState,
             'initialTrace' => $initialTrace,
@@ -58,6 +102,7 @@ class PosController extends Controller
             'initialDurationMs' => $seedMeta['duration_ms'],
             'endpoints' => $endpoints,
             'bootstrapPayload' => $bootstrapPayload,
+            'i18nPayload' => $i18nPayload,
         ]);
     }
 
@@ -73,7 +118,7 @@ class PosController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'State POS berhasil dimuat.',
+            'message' => __('pos.api.state_loaded'),
             'data' => $state,
             'meta' => [
                 'action' => $seedMeta['seeded'] ? 'AUTO-SEED' : 'SYNC-STATE',
@@ -83,7 +128,9 @@ class PosController extends Controller
                     [
                         'step' => 'SYNC STATE',
                         'status' => 'ok',
-                        'detail' => "Katalog & ringkasan harian disinkronkan ({$state['summary']['today_transactions']} transaksi hari ini)",
+                        'detail' => __('pos.api.sync_state_detail', [
+                            'count' => $state['summary']['today_transactions'],
+                        ]),
                     ],
                 ],
             ],
@@ -103,7 +150,7 @@ class PosController extends Controller
 
             return response()->json([
                 'success' => false,
-                'message' => "Batas maksimal {$maxTx} transaksi pada sesi sandbox ini tercapai. Klik Reset Demo untuk mulai sesi bersih.",
+                'message' => __('pos.api.quota_exceeded_msg', ['max' => $maxTx]),
                 'meta' => [
                     'action' => 'QUOTA-GUARD',
                     'duration_ms' => 0.2,
@@ -111,7 +158,10 @@ class PosController extends Controller
                         [
                             'step' => 'SANDBOX QUOTA GUARD (HTTP 429)',
                             'status' => 'error',
-                            'detail' => "Sesi {$sandboxToken} mencapai batas {$maxTx} transaksi — klik Reset Demo untuk membersihkan DB",
+                            'detail' => __('pos.api.quota_exceeded_detail', [
+                                'token' => $sandboxToken,
+                                'max' => $maxTx,
+                            ]),
                         ],
                     ],
                 ],
@@ -132,7 +182,9 @@ class PosController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "Transaksi {$result['transaction']['invoice_no']} berhasil diproses secara atomik.",
+                'message' => __('pos.api.checkout_success', [
+                    'invoice' => $result['transaction']['invoice_no'],
+                ]),
                 'data' => [
                     'receipt' => $result['transaction'],
                     'affected_product_ids' => $result['affected_product_ids'],
@@ -176,7 +228,7 @@ class PosController extends Controller
         if ($remainingCooldown !== null) {
             return response()->json([
                 'success' => false,
-                'message' => "Cooldown anti-spam aktif. Tunggu {$remainingCooldown} detik sebelum menekan Reset Demo lagi.",
+                'message' => __('pos.api.cooldown_msg', ['seconds' => $remainingCooldown]),
                 'retry_after' => $remainingCooldown,
                 'meta' => [
                     'action' => 'COOLDOWN-429',
@@ -185,7 +237,10 @@ class PosController extends Controller
                         [
                             'step' => 'RESET COOLDOWN GUARD (HTTP 429)',
                             'status' => 'error',
-                            'detail' => "Reset berulang terlalu cepat pada {$sandboxToken} — tunggu {$remainingCooldown} detik",
+                            'detail' => __('pos.api.cooldown_detail', [
+                                'token' => $sandboxToken,
+                                'seconds' => $remainingCooldown,
+                            ]),
                         ],
                     ],
                 ],
@@ -197,7 +252,7 @@ class PosController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Data demo berhasil di-reset ke kondisi awal.',
+            'message' => __('pos.api.reset_success'),
             'data' => [
                 'state' => $freshState,
             ],
@@ -224,7 +279,7 @@ class PosController extends Controller
 
             return response()->json([
                 'success' => false,
-                'message' => 'Simulasi Rollback Berhasil: '.$e->getMessage().' Seluruh perubahan dibatalkan (ROLLBACK).',
+                'message' => __('pos.api.sim_rollback_prefix', ['reason' => $e->getMessage()]),
                 'errors' => [
                     'stock' => $e->getShortages(),
                 ],
@@ -241,7 +296,7 @@ class PosController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Simulasi selesai.',
+            'message' => __('pos.api.sim_done'),
         ]);
     }
 }
