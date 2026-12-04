@@ -52,9 +52,9 @@ class Product extends Model
     public function getStockLabelAttribute(): string
     {
         return match ($this->stock_status) {
-            'out' => 'Habis',
-            'low' => 'Menipis',
-            default => 'Tersedia',
+            'out' => __('pos.stock.out'),
+            'low' => __('pos.stock.low'),
+            default => __('pos.stock.available'),
         };
     }
 
