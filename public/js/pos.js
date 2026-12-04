@@ -2,8 +2,29 @@
     'use strict';
 
     const bootstrap = window.__POS_BOOTSTRAP__ || {};
+    const i18n = window.__I18N__ || {};
     const endpoints = bootstrap.endpoints || {};
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+
+    function t(key, params = {}) {
+        let text = typeof i18n[key] === 'string' ? i18n[key] : key;
+        Object.keys(params).forEach((paramKey) => {
+            text = text.replaceAll(`:${paramKey}`, String(params[paramKey] ?? ''));
+        });
+        return text;
+    }
+
+    function translateCategory(category) {
+        return i18n.categories?.[category] || category;
+    }
+
+    function translatePaymentMethod(method) {
+        return i18n.paymentMethods?.[method] || method;
+    }
+
+    function translateStockLabel(product) {
+        return i18n.stockLabels?.[product.stock_status] || product.stock_label || '';
+    }
 
     const appState = {
         pos: bootstrap.state || {
@@ -220,7 +241,7 @@
     function renderProofLogs() {
         if (appState.logs.length === 0) {
             dom.proofLogList.innerHTML =
-                '<li class="proof-log-item"><div class="proof-step-detail">Log kosong. Lakukan transaksi atau Uji Rollback untuk melihat trace backend.</div></li>';
+                `<li class="proof-log-item"><div class="proof-step-detail">${escapeHtml(t('empty_log'))}</div></li>`;
             return;
         }
 
@@ -264,17 +285,17 @@
         dom.historyCountBadge.textContent = String(recent_transactions.length);
 
         dom.metricRevenue.textContent = formatRupiah(summary.today_revenue);
-        dom.metricTxCount.innerHTML = `${summary.today_transactions} <span class="metric-unit">nota</span>`;
+        dom.metricTxCount.innerHTML = `${summary.today_transactions} <span class="metric-unit">${escapeHtml(t('tx_unit'))}</span>`;
 
         if (summary.top_product) {
             dom.metricTopSku.textContent = summary.top_product.sku;
             dom.metricTopName.textContent = summary.top_product.name;
             dom.metricTopQty.textContent =
-                `${summary.top_product.total_qty} unit terjual · ${formatRupiah(summary.top_product.total_revenue)}`;
+                `${summary.top_product.total_qty} ${t('top_sold_unit')} · ${formatRupiah(summary.top_product.total_revenue)}`;
         } else {
             dom.metricTopSku.textContent = '—';
-            dom.metricTopName.textContent = 'Belum ada penjualan';
-            dom.metricTopQty.textContent = '0 unit terjual hari ini';
+            dom.metricTopName.textContent = t('top_empty_name');
+            dom.metricTopQty.textContent = t('top_empty_foot');
         }
 
         if (!appState.activeReceipt) {
@@ -293,11 +314,13 @@
         const filtered = products.filter((product) => {
             const matchCategory =
                 appState.selectedCategory === 'ALL' || product.category === appState.selectedCategory;
+            const translatedCategory = translateCategory(product.category).toLowerCase();
             const matchQuery =
                 q === '' ||
                 product.name.toLowerCase().includes(q) ||
                 product.sku.toLowerCase().includes(q) ||
-                product.category.toLowerCase().includes(q);
+                product.category.toLowerCase().includes(q) ||
+                translatedCategory.includes(q);
             return matchCategory && matchQuery;
         });
 
@@ -318,15 +341,17 @@
 
                 const ctaLabel =
                     product.stock === 0
-                        ? 'UJI TOLAK'
+                        ? t('cta_test_reject')
                         : cartQty > 0
-                            ? `×${cartQty} DI STRUK`
-                            : '+ TAMBAH';
+                            ? t('cta_in_cart', { qty: cartQty })
+                            : t('cta_add');
 
                 const deltaBadge =
                     deltaQty > 0
-                        ? `<span class="stock-delta-tag mono">STOK -${deltaQty}</span>`
+                        ? `<span class="stock-delta-tag mono">${escapeHtml(t('stock_delta_prefix'))}${deltaQty}</span>`
                         : '';
+
+                const stockBadgeLabel = translateStockLabel(product).toUpperCase();
 
                 return `
                     <button
@@ -340,16 +365,16 @@
                         <div class="product-card-top">
                             <span class="product-sku mono">${escapeHtml(product.sku)}</span>
                             <span class="stock-badge badge-${escapeHtml(product.stock_status)} mono">
-                                STOK ${product.stock} · ${escapeHtml(product.stock_label.toUpperCase())}
+                                ${escapeHtml(t('stock_prefix'))} ${product.stock} · ${escapeHtml(stockBadgeLabel)}
                             </span>
                         </div>
                         <div class="product-card-mid">
                             <h2 class="product-name">${escapeHtml(product.name)}</h2>
-                            <span class="product-category">${escapeHtml(product.category)}</span>
+                            <span class="product-category">${escapeHtml(translateCategory(product.category))}</span>
                         </div>
                         <div class="product-card-bottom">
                             <span class="product-price mono">${formatRupiah(product.price)}</span>
-                            <span class="product-cta mono">${ctaLabel}</span>
+                            <span class="product-cta mono">${escapeHtml(ctaLabel)}</span>
                         </div>
                     </button>
                 `;
@@ -361,13 +386,13 @@
         const { totalQty, grandTotal, lines } = getCartSummary();
 
         // Sync Mobile Docked Bar
-        dom.mobileCartCount.textContent = `${totalQty} ITEM`;
+        dom.mobileCartCount.textContent = t('mobile_item_label', { qty: totalQty });
         dom.mobileCartTotal.textContent = formatRupiah(grandTotal);
         dom.btnOpenReceiptMobile.textContent = appState.activeReceipt
-            ? 'Lihat Struk Lunas'
+            ? t('mobile_view_paid')
             : totalQty > 0
-                ? `Bayar (${totalQty})`
-                : 'Struk & Bayar';
+                ? t('mobile_pay_count', { qty: totalQty })
+                : t('mobile_receipt_pay');
 
         if (appState.activeReceipt) {
             renderPaidReceipt(appState.activeReceipt);
@@ -376,9 +401,9 @@
 
         dom.cartView.hidden = false;
         dom.paidReceiptView.hidden = true;
-        dom.receiptInvoiceLabel.textContent = 'DRAFT-KERANJANG';
+        dom.receiptInvoiceLabel.textContent = t('draft_invoice');
 
-        dom.cartTotalQty.textContent = `${totalQty} unit`;
+        dom.cartTotalQty.textContent = t('cart_unit', { qty: totalQty });
         dom.cartGrandTotal.textContent = formatRupiah(grandTotal);
         dom.btnCheckoutAmount.textContent = formatRupiah(grandTotal);
         dom.btnCheckout.disabled = lines.length === 0 || appState.isBusy;
@@ -398,16 +423,16 @@
                             <div>
                                 <div class="cart-line-name">${escapeHtml(product.name)}</div>
                                 <span class="cart-line-sku mono">
-                                    ${escapeHtml(product.sku)} · @ ${formatRupiah(product.price)} (maks ${product.stock})
+                                    ${escapeHtml(product.sku)} · @ ${formatRupiah(product.price)} (${escapeHtml(t('cart_max_stock', { stock: product.stock }))})
                                 </span>
                             </div>
-                            <button type="button" class="cart-line-remove" data-action="remove" data-id="${product.id}" aria-label="Hapus ${escapeHtml(product.name)}">×</button>
+                            <button type="button" class="cart-line-remove" data-action="remove" data-id="${product.id}" aria-label="${escapeHtml(t('aria_remove_item', { name: product.name }))}">×</button>
                         </div>
                         <div class="cart-line-bottom">
                             <div class="qty-stepper mono">
-                                <button type="button" class="qty-btn" data-action="dec" data-id="${product.id}" aria-label="Kurangi kuantitas">−</button>
+                                <button type="button" class="qty-btn" data-action="dec" data-id="${product.id}" aria-label="${escapeHtml(t('aria_dec_qty'))}">−</button>
                                 <span class="qty-val">${qty}</span>
-                                <button type="button" class="qty-btn" data-action="inc" data-id="${product.id}" aria-label="Tambah kuantitas">+</button>
+                                <button type="button" class="qty-btn" data-action="inc" data-id="${product.id}" aria-label="${escapeHtml(t('aria_inc_qty'))}">+</button>
                             </div>
                             <span class="cart-line-sub mono">${formatRupiah(subtotal)}</span>
                         </div>
@@ -438,7 +463,7 @@
             .join('');
 
         dom.paidGrandTotal.textContent = formatRupiah(receipt.total_amount);
-        dom.paidMethod.textContent = receipt.payment_method;
+        dom.paidMethod.textContent = translatePaymentMethod(receipt.payment_method);
 
         if (receipt.payment_method === 'Tunai') {
             dom.paidCashRow.hidden = false;
@@ -462,7 +487,7 @@
         const change = Math.max(0, entered - grandTotal);
 
         if (rawVal !== '' && entered < grandTotal) {
-            dom.cashChangeDisplay.textContent = `Kurang ${formatRupiah(grandTotal - entered)}`;
+            dom.cashChangeDisplay.textContent = t('cash_short', { amount: formatRupiah(grandTotal - entered) });
             dom.cashChangeDisplay.style.color = 'var(--crimson)';
         } else {
             dom.cashChangeDisplay.textContent = formatRupiah(change);
@@ -478,7 +503,7 @@
         });
 
         dom.revenueDelta.textContent = `+${formatRupiah(revenueAdded)}`;
-        dom.txCountDelta.textContent = `+${txAdded} nota`;
+        dom.txCountDelta.textContent = t('delta_tx', { count: txAdded });
 
         window.setTimeout(() => {
             dom.revenueDelta.textContent = '';
@@ -505,8 +530,8 @@
         if (product.stock <= 0) {
             showAlert(
                 'error',
-                'STOK HABIS (0)',
-                `${product.name} (${product.sku}) tidak dapat dibeli karena stok 0. Validasi stok mencegah penjualan minus.`
+                t('alert_oos_title'),
+                t('alert_oos_msg', { name: product.name, sku: product.sku })
             );
             appendTraceLogs(
                 'STOCK-GUARD',
@@ -515,7 +540,7 @@
                     {
                         step: 'CLIENT & STOCK GUARD',
                         status: 'error',
-                        detail: `${product.sku} (${product.name}) ditolak: sisa stok 0 unit.`,
+                        detail: t('trace_oos_detail', { sku: product.sku, name: product.name }),
                     },
                 ],
                 true
@@ -532,8 +557,8 @@
         if (currentQty + 1 > product.stock) {
             showAlert(
                 'warning',
-                'BATAS STOK TERCAPAI',
-                `Stok ${product.name} hanya tersisa ${product.stock} unit. Tidak bisa menambah melebihi persediaan.`
+                t('alert_max_title'),
+                t('alert_max_msg', { name: product.name, stock: product.stock })
             );
             appendTraceLogs(
                 'MAX-STOCK',
@@ -542,7 +567,7 @@
                     {
                         step: 'STOCK LIMIT GUARD',
                         status: 'error',
-                        detail: `${product.sku}: keranjang sudah ${currentQty}/${product.stock} unit.`,
+                        detail: t('trace_max_detail', { sku: product.sku, qty: currentQty, stock: product.stock }),
                     },
                 ],
                 true
@@ -569,8 +594,8 @@
         } else if (nextQty > product.stock) {
             showAlert(
                 'warning',
-                'MELEBIHI STOK',
-                `Sisa stok ${product.name} hanya ${product.stock} unit.`
+                t('alert_over_title'),
+                t('alert_over_msg', { name: product.name, stock: product.stock })
             );
             return;
         } else {
@@ -616,8 +641,11 @@
         if (appState.paymentMethod === 'Tunai' && cashVal !== null && cashVal < grandTotal) {
             showAlert(
                 'warning',
-                'PEMBAYARAN KURANG',
-                `Uang tunai diterima (${formatRupiah(cashVal)}) lebih kecil dari total tagihan (${formatRupiah(grandTotal)}).`
+                t('alert_cash_short_title'),
+                t('alert_cash_short_msg', {
+                    received: formatRupiah(cashVal),
+                    total: formatRupiah(grandTotal),
+                })
             );
             return;
         }
@@ -631,7 +659,7 @@
 
         appState.isBusy = true;
         dom.btnCheckout.disabled = true;
-        dom.btnCheckoutLabel.textContent = 'MEMPROSES ATOMIC TX...';
+        dom.btnCheckoutLabel.textContent = t('pay_processing');
         setProofBusy(true, 'COMMITTING...');
 
         try {
@@ -668,8 +696,11 @@
 
                 showAlert(
                     'success',
-                    `LUNAS · ${receipt.invoice_no}`,
-                    `Transaksi atomik selesai (${data.meta?.duration_ms ?? 0} ms). Stok berkurang & omzet harian bertambah ${formatRupiah(receipt.total_amount)}.`
+                    t('alert_paid_title', { invoice: receipt.invoice_no }),
+                    t('alert_paid_msg', {
+                        ms: data.meta?.duration_ms ?? 0,
+                        amount: formatRupiah(receipt.total_amount),
+                    })
                 );
 
                 appendTraceLogs(
@@ -681,8 +712,8 @@
             } else if (status === 429) {
                 showAlert(
                     'warning',
-                    'ANTI-SPAM GUARD (HTTP 429)',
-                    data.message || 'Terlalu banyak permintaan checkout dalam waktu singkat. Tunggu beberapa detik.'
+                    t('alert_rate_limit_title'),
+                    data.message || t('alert_rate_limit_fallback')
                 );
 
                 appendTraceLogs(
@@ -702,8 +733,8 @@
 
                 showAlert(
                     'error',
-                    'TRANSAKSI DITOLAK (ROLLBACK)',
-                    data.message || 'Stok tidak mencukupi. Seluruh transaksi dibatalkan.'
+                    t('alert_rollback_title'),
+                    data.message || t('alert_rollback_fallback')
                 );
 
                 appendTraceLogs(
@@ -715,7 +746,7 @@
                 setProofExpanded(true);
             }
         } catch (err) {
-            showAlert('error', 'KONEKSI GAGAL', 'Gagal menghubungi server POS. Silakan coba lagi.');
+            showAlert('error', t('alert_network_title'), t('alert_network_msg'));
             appendTraceLogs(
                 'NETWORK-ERR',
                 0,
@@ -724,7 +755,7 @@
             );
         } finally {
             appState.isBusy = false;
-            dom.btnCheckoutLabel.textContent = 'PROSES BAYAR';
+            dom.btnCheckoutLabel.textContent = t('pay_cta');
             renderReceiptPanel();
         }
     }
@@ -750,8 +781,8 @@
 
             showAlert(
                 'warning',
-                'BUKTI ATOMIC ROLLBACK (HTTP 422)',
-                data.message || 'Transaksi over-stock ditolak & di-rollback penuh tanpa mengurangi stok produk lain.',
+                t('alert_sim_title'),
+                data.message || t('alert_sim_fallback'),
                 7500
             );
 
@@ -763,7 +794,7 @@
             );
             setProofExpanded(true);
         } catch (err) {
-            showAlert('error', 'SIMULASI GAGAL', 'Tidak dapat menjalankan simulasi rollback.');
+            showAlert('error', t('alert_sim_err_title'), t('alert_sim_err_msg'));
         } finally {
             appState.isBusy = false;
             dom.btnSimulateRollback.disabled = false;
@@ -778,7 +809,7 @@
         appState.isBusy = true;
         dom.btnResetDemo.disabled = true;
         const originalText = dom.btnResetDemo.textContent;
-        dom.btnResetDemo.textContent = 'Mereset...';
+        dom.btnResetDemo.textContent = t('resetting_btn');
         setProofBusy(true, 'RESETTING...');
 
         try {
@@ -802,8 +833,8 @@
 
                 showAlert(
                     'success',
-                    'DEMO DI-RESET',
-                    'Seluruh stok (aman, kritis, habis) & laporan omzet harian telah kembali ke kondisi awal.'
+                    t('alert_reset_title'),
+                    t('alert_reset_msg')
                 );
 
                 appendTraceLogs(
@@ -815,22 +846,22 @@
             } else if (status === 429) {
                 showAlert(
                     'warning',
-                    'COOLDOWN ANTI-SPAM (HTTP 429)',
-                    data.message || 'Tunggu beberapa detik sebelum menekan Reset Demo lagi.'
+                    t('alert_cooldown_title'),
+                    data.message || t('alert_cooldown_fallback')
                 );
 
                 appendTraceLogs(
                     data.meta?.action || 'RATE-LIMITED',
                     data.meta?.duration_ms || 0,
                     data.meta?.trace || [
-                        { step: 'RESET GUARD (429)', status: 'error', detail: data.message || 'Cooldown aktif' },
+                        { step: 'RESET GUARD (429)', status: 'error', detail: data.message || t('trace_cooldown_fallback') },
                     ],
                     true
                 );
                 setProofExpanded(true);
             }
         } catch (err) {
-            showAlert('error', 'RESET GAGAL', 'Gagal mereset data demo.');
+            showAlert('error', t('alert_reset_err_title'), t('alert_reset_err_msg'));
         } finally {
             appState.isBusy = false;
             dom.btnResetDemo.disabled = false;
@@ -845,7 +876,7 @@
         const list = appState.pos.recent_transactions || [];
         if (list.length === 0) {
             dom.historyList.innerHTML =
-                '<div class="history-card"><p>Belum ada transaksi tersimpan pada sandbox ini.</p></div>';
+                `<div class="history-card"><p>${escapeHtml(t('history_empty'))}</p></div>`;
             return;
         }
 
@@ -866,13 +897,13 @@
                     <article class="history-card">
                         <div class="history-card-top">
                             <span class="history-inv mono">${escapeHtml(tx.invoice_no)}</span>
-                            <span class="history-meta mono">${escapeHtml(tx.created_at_display)} · ${escapeHtml(tx.payment_method)}</span>
+                            <span class="history-meta mono">${escapeHtml(tx.created_at_display)} · ${escapeHtml(translatePaymentMethod(tx.payment_method))}</span>
                         </div>
                         <ul class="history-items">${itemsHtml}</ul>
                         <div class="history-card-bottom">
-                            <strong class="mono">TOTAL: ${formatRupiah(tx.total_amount)}</strong>
+                            <strong class="mono">${escapeHtml(t('history_total'))} ${formatRupiah(tx.total_amount)}</strong>
                             <button type="button" class="btn-tactile btn-neutral btn-view-receipt" data-invoice="${escapeHtml(tx.invoice_no)}">
-                                Tampilkan di Struk
+                                ${escapeHtml(t('history_show_receipt'))}
                             </button>
                         </div>
                     </article>
@@ -888,23 +919,27 @@
         }
 
         const lines = [
-            'KEDAI & TOKO UMKM NUSANTARA',
-            `NOTA: ${receipt.invoice_no}`,
-            `WAKTU: ${receipt.created_at_display}`,
-            `METODE: ${receipt.payment_method}`,
+            t('copy_store_name'),
+            t('copy_invoice', { invoice: receipt.invoice_no }),
+            t('copy_time', { time: receipt.created_at_display }),
+            t('copy_method', { method: translatePaymentMethod(receipt.payment_method) }),
             '--------------------------------',
             ...(receipt.items || []).map(
                 (i) => `${i.name}\n  ${i.qty} x ${formatRupiah(i.unit_price)} = ${formatRupiah(i.subtotal)}`
             ),
             '--------------------------------',
-            `TOTAL LUNAS: ${formatRupiah(receipt.total_amount)}`,
-            'STATUS: LUNAS (ATOMIC COMMITTED)',
+            t('copy_total', { total: formatRupiah(receipt.total_amount) }),
+            t('copy_status'),
         ];
 
         const text = lines.join('\n');
         if (navigator.clipboard?.writeText) {
             navigator.clipboard.writeText(text).then(() => {
-                showAlert('success', 'STRUK DISALIN', `Rincian nota ${receipt.invoice_no} disalin ke clipboard.`);
+                showAlert(
+                    'success',
+                    t('alert_copied_title'),
+                    t('alert_copied_msg', { invoice: receipt.invoice_no })
+                );
             });
         }
     }
