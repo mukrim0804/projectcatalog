@@ -31,11 +31,11 @@ class CheckoutRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'items.required' => 'Keranjang belanja masih kosong. Pilih minimal 1 produk.',
-            'items.min' => 'Keranjang belanja masih kosong. Pilih minimal 1 produk.',
-            'items.*.product_id.required' => 'ID produk tidak valid.',
-            'items.*.qty.min' => 'Kuantitas produk minimal 1.',
-            'payment_method.in' => 'Metode pembayaran harus Tunai, QRIS, atau Transfer.',
+            'items.required' => __('pos.validation.items_required'),
+            'items.min' => __('pos.validation.items_required'),
+            'items.*.product_id.required' => __('pos.validation.product_id_required'),
+            'items.*.qty.min' => __('pos.validation.qty_min'),
+            'payment_method.in' => __('pos.validation.payment_method_in'),
         ];
     }
 }
