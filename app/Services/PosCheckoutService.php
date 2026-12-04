@@ -45,13 +45,13 @@ class PosCheckoutService
 
         if ($requestedQtyByProduct === []) {
             throw new InsufficientStockException(
-                'Keranjang belanja kosong atau kuantitas tidak valid.',
+                __('pos.api.cart_empty'),
                 [],
                 [
                     [
                         'step' => 'VALIDATION',
                         'status' => 'error',
-                        'detail' => 'Checkout ditolak: tidak ada item valid pada keranjang.',
+                        'detail' => __('pos.api.cart_empty_detail'),
                     ],
                 ],
                 round((microtime(true) - $startedAt) * 1000, 2)
@@ -75,7 +75,7 @@ class PosCheckoutService
             $trace[] = [
                 'step' => 'BEGIN TRANSACTION',
                 'status' => 'info',
-                'detail' => "DB::transaction dibuka ({$driver}) — menjaga konsistensi 3 tabel secara atomik",
+                'detail' => __('pos.api.begin_tx_detail', ['driver' => $driver]),
             ];
 
             // Row-level locking on locked product rows in deterministic ID order.
@@ -88,8 +88,8 @@ class PosCheckoutService
 
             $idsCsv = implode(', ', $productIds);
             $lockNote = $driver === 'SQLITE'
-                ? 'lockForUpdate() aktif (SQLite serialized write transaction)'
-                : 'SELECT ... FOR UPDATE (row-level lock aktif)';
+                ? __('pos.api.lock_sqlite')
+                : __('pos.api.lock_sql');
             $trace[] = [
                 'step' => 'ROW-LEVEL LOCK',
                 'status' => 'info',
@@ -106,10 +106,10 @@ class PosCheckoutService
                     $shortages[] = [
                         'product_id' => $productId,
                         'sku' => 'UNKNOWN',
-                        'name' => "Produk #{$productId}",
+                        'name' => __('pos.api.product_not_found_name', ['id' => $productId]),
                         'requested_qty' => $qty,
                         'available_stock' => 0,
-                        'reason' => 'Produk tidak ditemukan pada sandbox aktif.',
+                        'reason' => __('pos.api.product_not_found_reason'),
                     ];
 
                     continue;
@@ -123,8 +123,12 @@ class PosCheckoutService
                         'requested_qty' => $qty,
                         'available_stock' => (int) $product->stock,
                         'reason' => $product->stock === 0
-                            ? "Stok {$product->name} habis (0)."
-                            : "Stok {$product->name} hanya tersisa {$product->stock}, diminta {$qty}.",
+                            ? __('pos.api.stock_out_reason', ['name' => $product->name])
+                            : __('pos.api.stock_low_reason', [
+                                'name' => $product->name,
+                                'stock' => $product->stock,
+                                'qty' => $qty,
+                            ]),
                     ];
                 }
             }
@@ -134,12 +138,17 @@ class PosCheckoutService
                 $trace[] = [
                     'step' => 'STOCK GUARD FAILED',
                     'status' => 'error',
-                    'detail' => "{$first['sku']} ({$first['name']}): diminta {$first['requested_qty']} > sisa stok {$first['available_stock']}",
+                    'detail' => __('pos.api.stock_guard_detail', [
+                        'sku' => $first['sku'],
+                        'name' => $first['name'],
+                        'qty' => $first['requested_qty'],
+                        'stock' => $first['available_stock'],
+                    ]),
                 ];
                 $trace[] = [
                     'step' => 'ROLLBACK',
                     'status' => 'error',
-                    'detail' => 'Transaksi dibatalkan penuh (0 nota dibuat, 0 stok berkurang — integritas data terjaga)',
+                    'detail' => __('pos.api.rollback_detail'),
                 ];
 
                 throw new InsufficientStockException(
@@ -153,7 +162,7 @@ class PosCheckoutService
             $trace[] = [
                 'step' => 'STOCK VERIFIED',
                 'status' => 'ok',
-                'detail' => count($requestedQtyByProduct).' SKU terverifikasi memiliki stok mencukupi',
+                'detail' => __('pos.api.stock_verified_detail', ['count' => count($requestedQtyByProduct)]),
             ];
 
             // Build immutable line items with price snapshot (unit_price) from DB.
@@ -195,7 +204,11 @@ class PosCheckoutService
             $trace[] = [
                 'step' => 'INSERT TRANSACTION',
                 'status' => 'ok',
-                'detail' => "Nota {$invoiceNo} tersimpan (Total Rp ".number_format($totalAmount, 0, ',', '.')." · {$paymentMethod})",
+                'detail' => __('pos.api.insert_tx_detail', [
+                    'invoice' => $invoiceNo,
+                    'total' => number_format($totalAmount, 0, ',', '.'),
+                    'method' => __('pos.receipt.methods.'.$paymentMethod),
+                ]),
             ];
 
             $decrementNotes = [];
@@ -220,13 +233,13 @@ class PosCheckoutService
             $trace[] = [
                 'step' => 'PRICE SNAPSHOT & ITEMS',
                 'status' => 'ok',
-                'detail' => count($preparedLines).' baris transaction_items disimpan dengan unit_price snapshot',
+                'detail' => __('pos.api.price_snapshot_detail', ['count' => count($preparedLines)]),
             ];
 
             $trace[] = [
                 'step' => 'ATOMIC DECREMENT',
                 'status' => 'ok',
-                'detail' => 'Stok diperbarui: '.implode(', ', $decrementNotes),
+                'detail' => __('pos.api.atomic_decrement_detail', ['notes' => implode(', ', $decrementNotes)]),
             ];
 
             $durationMs = round((microtime(true) - $startedAt) * 1000, 2);
@@ -234,7 +247,7 @@ class PosCheckoutService
             $trace[] = [
                 'step' => 'COMMIT',
                 'status' => 'ok',
-                'detail' => "Transaksi atomik selesai & committed dalam {$durationMs} ms",
+                'detail' => __('pos.api.commit_detail', ['ms' => $durationMs]),
             ];
 
             return [
