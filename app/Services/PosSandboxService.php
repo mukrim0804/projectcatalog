@@ -381,7 +381,10 @@ class PosSandboxService
             $trace[] = [
                 'step' => 'BEGIN',
                 'status' => 'info',
-                'detail' => "{$actionLabel} started inside DB::transaction for sandbox {$sandboxToken}",
+                'detail' => __('pos.api.seed_begin_detail', [
+                    'action' => $actionLabel,
+                    'token' => $sandboxToken,
+                ]),
             ];
 
             // Delete previous sandbox records safely in FK order.
@@ -410,7 +413,7 @@ class PosSandboxService
             $trace[] = [
                 'step' => 'SEED PRODUCTS',
                 'status' => 'ok',
-                'detail' => '10 SKU seeded (6 stok aman, 2 stok kritis 1-2, 2 stok habis 0)',
+                'detail' => __('pos.api.seed_products_detail'),
             ];
 
             // Pre-seed 2 realistic transactions earlier today so Daily Summary is immediately alive.
@@ -485,13 +488,13 @@ class PosSandboxService
             $trace[] = [
                 'step' => 'SEED TRANSACTIONS',
                 'status' => 'ok',
-                'detail' => '2 nota awal hari ini dibuat lengkap dengan unit_price snapshot',
+                'detail' => __('pos.api.seed_transactions_detail'),
             ];
 
             $trace[] = [
                 'step' => 'COMMIT',
                 'status' => 'ok',
-                'detail' => 'Sandbox siap diuji tanpa login (Zero-Auth Sandbox)',
+                'detail' => __('pos.api.seed_commit_detail'),
             ];
         });
 
