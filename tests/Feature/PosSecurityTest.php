@@ -118,4 +118,27 @@ class PosSecurityTest extends TestCase
         $this->assertFalse(Transaction::where('sandbox_token', 'SBX-OLD-01')->exists());
         $this->assertTrue(Product::where('sandbox_token', 'SBX-FRESH-01')->exists());
     }
+
+    public function test_sandbox_pruner_evicts_oldest_sandboxes_when_global_cap_exceeded(): void
+    {
+        config(['pos.max_active_sandboxes' => 5]);
+
+        $service = app(PosSandboxService::class);
+        for ($i = 1; $i <= 6; $i++) {
+            $token = sprintf('SBX-CAP-%02d', $i);
+            $service->resetSandbox($token);
+
+            // Stagger activity timestamps so SBX-CAP-01 is strictly the oldest active sandbox.
+            Product::where('sandbox_token', $token)->update([
+                'updated_at' => now()->subMinutes(10 * (7 - $i)),
+            ]);
+        }
+
+        $pruned = $service->pruneStaleSandboxes(force: true, ttlHours: 24);
+
+        $this->assertSame(1, $pruned);
+        $this->assertFalse(Product::where('sandbox_token', 'SBX-CAP-01')->exists());
+        $this->assertTrue(Product::where('sandbox_token', 'SBX-CAP-06')->exists());
+        $this->assertSame(5, Product::distinct('sandbox_token')->count('sandbox_token'));
+    }
 }

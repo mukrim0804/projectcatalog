@@ -199,4 +199,48 @@ class PosCheckoutTest extends TestCase
         $this->assertSame(2, Transaction::where('sandbox_token', 'SBX-ALPHA')->count());
         $this->assertSame(2, Transaction::where('sandbox_token', 'SBX-BETA')->count());
     }
+
+    public function test_duplicate_cart_lines_are_merged_and_locked_in_ascending_id_order(): void
+    {
+        $headers = ['X-Sandbox-Token' => 'SBX-TEST-LOCKORDER'];
+        $this->getJson('/api/pos/state', $headers)->assertOk();
+
+        $lowStockProduct = Product::where('sandbox_token', 'SBX-TEST-LOCKORDER')->where('sku', 'SKU-RT02')->firstOrFail();
+        $safeProduct = Product::where('sandbox_token', 'SBX-TEST-LOCKORDER')->where('sku', 'SKU-KP01')->firstOrFail();
+
+        // Attempt to bypass stock guard (stock=2) by splitting qty 2 + qty 1 across two lines in reverse ID order.
+        $this->postJson('/api/pos/checkout', [
+            'payment_method' => 'QRIS',
+            'items' => [
+                ['product_id' => $lowStockProduct->id, 'qty' => 2],
+                ['product_id' => $safeProduct->id, 'qty' => 1],
+                ['product_id' => $lowStockProduct->id, 'qty' => 1],
+            ],
+        ], $headers)
+            ->assertStatus(422)
+            ->assertJsonPath('meta.action', 'ATOMIC-ROLLBACK');
+
+        // Both products must remain completely untouched after rollback.
+        $this->assertSame(2, $lowStockProduct->fresh()->stock);
+        $this->assertSame(24, $safeProduct->fresh()->stock);
+
+        // Valid unsorted multi-item checkout returns affected_product_ids sorted ascending (deadlock-safe lock order).
+        $expectedSortedIds = [$safeProduct->id, $lowStockProduct->id];
+        sort($expectedSortedIds);
+
+        $this->postJson('/api/pos/checkout', [
+            'payment_method' => 'QRIS',
+            'items' => [
+                ['product_id' => $lowStockProduct->id, 'qty' => 1],
+                ['product_id' => $safeProduct->id, 'qty' => 1],
+                ['product_id' => $lowStockProduct->id, 'qty' => 1],
+            ],
+        ], $headers)
+            ->assertCreated()
+            ->assertJsonPath('meta.action', 'ATOMIC-COMMIT')
+            ->assertJsonPath('data.affected_product_ids', $expectedSortedIds);
+
+        $this->assertSame(0, $lowStockProduct->fresh()->stock);
+        $this->assertSame(23, $safeProduct->fresh()->stock);
+    }
 }

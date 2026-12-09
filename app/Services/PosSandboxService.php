@@ -143,14 +143,15 @@ class PosSandboxService
         }
 
         $effectiveTtl = max(1, $ttlHours ?? (int) config('pos.sandbox_ttl_hours', 24));
-        $cutoff = now()->subHours($effectiveTtl);
+        $cutoff = now()->subHours($effectiveTtl)->toDateTimeString();
 
         // 1) Collect sandboxes whose newest product/transaction activity is older than TTL.
+        // Use aggregate expressions in HAVING/ORDER BY for full PostgreSQL 16 & MySQL 8 compatibility.
         $expiredTokens = DB::table('products')
-            ->select('sandbox_token', DB::raw('MAX(updated_at) as last_active'))
+            ->select('sandbox_token')
             ->where('sandbox_token', '!=', 'SBX-PUBLIC')
             ->groupBy('sandbox_token')
-            ->having('last_active', '<', $cutoff)
+            ->havingRaw('MAX(updated_at) < ?', [$cutoff])
             ->pluck('sandbox_token')
             ->all();
 
@@ -162,10 +163,10 @@ class PosSandboxService
         // 2) Enforce hard global cap on active sandboxes by evicting the oldest ones first.
         $maxActive = max(5, (int) config('pos.max_active_sandboxes', 60));
         $activeTokens = DB::table('products')
-            ->select('sandbox_token', DB::raw('MAX(updated_at) as last_active'))
+            ->select('sandbox_token')
             ->where('sandbox_token', '!=', 'SBX-PUBLIC')
             ->groupBy('sandbox_token')
-            ->orderByDesc('last_active')
+            ->orderByRaw('MAX(updated_at) DESC')
             ->pluck('sandbox_token')
             ->all();
 
