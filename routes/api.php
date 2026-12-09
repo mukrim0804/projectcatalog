@@ -1,7 +1,10 @@
 <?php
 
+use App\Http\Controllers\HealthController;
 use App\Http\Controllers\PosController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/health', HealthController::class)->name('api.health');
 
 Route::prefix('pos')->name('api.pos.')->group(function (): void {
     Route::get('/state', [PosController::class, 'state'])

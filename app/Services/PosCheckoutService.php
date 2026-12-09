@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\TransactionItem;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class PosCheckoutService
@@ -62,201 +63,232 @@ class PosCheckoutService
         ksort($requestedQtyByProduct);
         $productIds = array_keys($requestedQtyByProduct);
 
-        return DB::transaction(function () use (
-            $sandboxToken,
-            $requestedQtyByProduct,
-            $productIds,
-            $paymentMethod,
-            $cashReceived,
-            $startedAt,
-            $driver,
-            &$trace
-        ): array {
-            $trace[] = [
-                'step' => 'BEGIN TRANSACTION',
-                'status' => 'info',
-                'detail' => __('pos.api.begin_tx_detail', ['driver' => $driver]),
-            ];
+        try {
+            $result = DB::transaction(function () use (
+                $sandboxToken,
+                $requestedQtyByProduct,
+                $productIds,
+                $paymentMethod,
+                $cashReceived,
+                $startedAt,
+                $driver,
+                &$trace
+            ): array {
+                $trace[] = [
+                    'step' => 'BEGIN TRANSACTION',
+                    'status' => 'info',
+                    'detail' => __('pos.api.begin_tx_detail', ['driver' => $driver]),
+                ];
 
-            // Row-level locking on locked product rows in deterministic ID order.
-            $lockedProducts = Product::where('sandbox_token', $sandboxToken)
-                ->whereIn('id', $productIds)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
+                // Row-level locking on locked product rows in deterministic ID order.
+                $lockedProducts = Product::where('sandbox_token', $sandboxToken)
+                    ->whereIn('id', $productIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
 
-            $idsCsv = implode(', ', $productIds);
-            $lockNote = $driver === 'SQLITE'
-                ? __('pos.api.lock_sqlite')
-                : __('pos.api.lock_sql');
-            $trace[] = [
-                'step' => 'ROW-LEVEL LOCK',
-                'status' => 'info',
-                'detail' => "SELECT * FROM products WHERE id IN ({$idsCsv}) ORDER BY id — {$lockNote}",
-            ];
+                $idsCsv = implode(', ', $productIds);
+                $lockNote = $driver === 'SQLITE'
+                    ? __('pos.api.lock_sqlite')
+                    : __('pos.api.lock_sql');
+                $trace[] = [
+                    'step' => 'ROW-LEVEL LOCK',
+                    'status' => 'info',
+                    'detail' => "SELECT * FROM products WHERE id IN ({$idsCsv}) ORDER BY id — {$lockNote}",
+                ];
 
-            // Guard: validate all items before mutating any row.
-            $shortages = [];
-            foreach ($requestedQtyByProduct as $productId => $qty) {
-                /** @var Product|null $product */
-                $product = $lockedProducts->get($productId);
+                // Guard: validate all items before mutating any row.
+                $shortages = [];
+                foreach ($requestedQtyByProduct as $productId => $qty) {
+                    /** @var Product|null $product */
+                    $product = $lockedProducts->get($productId);
 
-                if ($product === null) {
-                    $shortages[] = [
-                        'product_id' => $productId,
-                        'sku' => 'UNKNOWN',
-                        'name' => __('pos.api.product_not_found_name', ['id' => $productId]),
-                        'requested_qty' => $qty,
-                        'available_stock' => 0,
-                        'reason' => __('pos.api.product_not_found_reason'),
-                    ];
+                    if ($product === null) {
+                        $shortages[] = [
+                            'product_id' => $productId,
+                            'sku' => 'UNKNOWN',
+                            'name' => __('pos.api.product_not_found_name', ['id' => $productId]),
+                            'requested_qty' => $qty,
+                            'available_stock' => 0,
+                            'reason' => __('pos.api.product_not_found_reason'),
+                        ];
 
-                    continue;
+                        continue;
+                    }
+
+                    if ($product->stock < $qty) {
+                        $shortages[] = [
+                            'product_id' => $product->id,
+                            'sku' => $product->sku,
+                            'name' => $product->name,
+                            'requested_qty' => $qty,
+                            'available_stock' => (int) $product->stock,
+                            'reason' => $product->stock === 0
+                                ? __('pos.api.stock_out_reason', ['name' => $product->name])
+                                : __('pos.api.stock_low_reason', [
+                                    'name' => $product->name,
+                                    'stock' => $product->stock,
+                                    'qty' => $qty,
+                                ]),
+                        ];
+                    }
                 }
 
-                if ($product->stock < $qty) {
-                    $shortages[] = [
-                        'product_id' => $product->id,
-                        'sku' => $product->sku,
-                        'name' => $product->name,
-                        'requested_qty' => $qty,
-                        'available_stock' => (int) $product->stock,
-                        'reason' => $product->stock === 0
-                            ? __('pos.api.stock_out_reason', ['name' => $product->name])
-                            : __('pos.api.stock_low_reason', [
-                                'name' => $product->name,
-                                'stock' => $product->stock,
-                                'qty' => $qty,
-                            ]),
+                if ($shortages !== []) {
+                    $first = $shortages[0];
+                    $trace[] = [
+                        'step' => 'STOCK GUARD FAILED',
+                        'status' => 'error',
+                        'detail' => __('pos.api.stock_guard_detail', [
+                            'sku' => $first['sku'],
+                            'name' => $first['name'],
+                            'qty' => $first['requested_qty'],
+                            'stock' => $first['available_stock'],
+                        ]),
+                    ];
+                    $trace[] = [
+                        'step' => 'ROLLBACK',
+                        'status' => 'error',
+                        'detail' => __('pos.api.rollback_detail'),
+                    ];
+
+                    throw new InsufficientStockException(
+                        $first['reason'],
+                        $shortages,
+                        $trace,
+                        round((microtime(true) - $startedAt) * 1000, 2)
+                    );
+                }
+
+                $trace[] = [
+                    'step' => 'STOCK VERIFIED',
+                    'status' => 'ok',
+                    'detail' => __('pos.api.stock_verified_detail', ['count' => count($requestedQtyByProduct)]),
+                ];
+
+                // Build immutable line items with price snapshot (unit_price) from DB.
+                $totalAmount = 0.0;
+                $preparedLines = [];
+
+                foreach ($requestedQtyByProduct as $productId => $qty) {
+                    /** @var Product $product */
+                    $product = $lockedProducts->get($productId);
+                    $unitPrice = (float) $product->price;
+                    $subtotal = round($unitPrice * $qty, 2);
+                    $totalAmount += $subtotal;
+
+                    $preparedLines[] = [
+                        'product' => $product,
+                        'qty' => $qty,
+                        'unit_price' => $unitPrice,
+                        'subtotal' => $subtotal,
                     ];
                 }
-            }
 
-            if ($shortages !== []) {
-                $first = $shortages[0];
-                $trace[] = [
-                    'step' => 'STOCK GUARD FAILED',
-                    'status' => 'error',
-                    'detail' => __('pos.api.stock_guard_detail', [
-                        'sku' => $first['sku'],
-                        'name' => $first['name'],
-                        'qty' => $first['requested_qty'],
-                        'stock' => $first['available_stock'],
-                    ]),
-                ];
-                $trace[] = [
-                    'step' => 'ROLLBACK',
-                    'status' => 'error',
-                    'detail' => __('pos.api.rollback_detail'),
-                ];
+                $totalAmount = round($totalAmount, 2);
+                $effectiveCash = $paymentMethod === 'Tunai' && $cashReceived !== null && $cashReceived >= $totalAmount
+                    ? round($cashReceived, 2)
+                    : $totalAmount;
+                $changeAmount = round(max(0, $effectiveCash - $totalAmount), 2);
 
-                throw new InsufficientStockException(
-                    $first['reason'],
-                    $shortages,
-                    $trace,
-                    round((microtime(true) - $startedAt) * 1000, 2)
-                );
-            }
+                $invoiceNo = $this->generateInvoiceNumber($sandboxToken);
 
-            $trace[] = [
-                'step' => 'STOCK VERIFIED',
-                'status' => 'ok',
-                'detail' => __('pos.api.stock_verified_detail', ['count' => count($requestedQtyByProduct)]),
-            ];
-
-            // Build immutable line items with price snapshot (unit_price) from DB.
-            $totalAmount = 0.0;
-            $preparedLines = [];
-
-            foreach ($requestedQtyByProduct as $productId => $qty) {
-                /** @var Product $product */
-                $product = $lockedProducts->get($productId);
-                $unitPrice = (float) $product->price;
-                $subtotal = round($unitPrice * $qty, 2);
-                $totalAmount += $subtotal;
-
-                $preparedLines[] = [
-                    'product' => $product,
-                    'qty' => $qty,
-                    'unit_price' => $unitPrice,
-                    'subtotal' => $subtotal,
-                ];
-            }
-
-            $totalAmount = round($totalAmount, 2);
-            $effectiveCash = $paymentMethod === 'Tunai' && $cashReceived !== null && $cashReceived >= $totalAmount
-                ? round($cashReceived, 2)
-                : $totalAmount;
-            $changeAmount = round(max(0, $effectiveCash - $totalAmount), 2);
-
-            $invoiceNo = $this->generateInvoiceNumber($sandboxToken);
-
-            $transaction = Transaction::create([
-                'sandbox_token' => $sandboxToken,
-                'invoice_no' => $invoiceNo,
-                'total_amount' => $totalAmount,
-                'payment_method' => $paymentMethod,
-                'cash_received' => $effectiveCash,
-                'change_amount' => $changeAmount,
-            ]);
-
-            $trace[] = [
-                'step' => 'INSERT TRANSACTION',
-                'status' => 'ok',
-                'detail' => __('pos.api.insert_tx_detail', [
-                    'invoice' => $invoiceNo,
-                    'total' => number_format($totalAmount, 0, ',', '.'),
-                    'method' => __('pos.receipt.methods.'.$paymentMethod),
-                ]),
-            ];
-
-            $decrementNotes = [];
-            foreach ($preparedLines as $line) {
-                /** @var Product $product */
-                $product = $line['product'];
-                $beforeStock = (int) $product->stock;
-
-                TransactionItem::create([
-                    'transaction_id' => $transaction->id,
-                    'product_id' => $product->id,
-                    'qty' => $line['qty'],
-                    'unit_price' => $line['unit_price'],
-                    'subtotal' => $line['subtotal'],
+                $transaction = Transaction::create([
+                    'sandbox_token' => $sandboxToken,
+                    'invoice_no' => $invoiceNo,
+                    'total_amount' => $totalAmount,
+                    'payment_method' => $paymentMethod,
+                    'cash_received' => $effectiveCash,
+                    'change_amount' => $changeAmount,
                 ]);
 
-                $product->decrement('stock', $line['qty']);
-                $afterStock = $beforeStock - $line['qty'];
-                $decrementNotes[] = "{$product->sku}: {$beforeStock}→{$afterStock}";
-            }
+                $trace[] = [
+                    'step' => 'INSERT TRANSACTION',
+                    'status' => 'ok',
+                    'detail' => __('pos.api.insert_tx_detail', [
+                        'invoice' => $invoiceNo,
+                        'total' => number_format($totalAmount, 0, ',', '.'),
+                        'method' => __('pos.receipt.methods.'.$paymentMethod),
+                    ]),
+                ];
 
-            $trace[] = [
-                'step' => 'PRICE SNAPSHOT & ITEMS',
-                'status' => 'ok',
-                'detail' => __('pos.api.price_snapshot_detail', ['count' => count($preparedLines)]),
-            ];
+                $decrementNotes = [];
+                foreach ($preparedLines as $line) {
+                    /** @var Product $product */
+                    $product = $line['product'];
+                    $beforeStock = (int) $product->stock;
 
-            $trace[] = [
-                'step' => 'ATOMIC DECREMENT',
-                'status' => 'ok',
-                'detail' => __('pos.api.atomic_decrement_detail', ['notes' => implode(', ', $decrementNotes)]),
-            ];
+                    TransactionItem::create([
+                        'transaction_id' => $transaction->id,
+                        'product_id' => $product->id,
+                        'qty' => $line['qty'],
+                        'unit_price' => $line['unit_price'],
+                        'subtotal' => $line['subtotal'],
+                    ]);
 
-            $durationMs = round((microtime(true) - $startedAt) * 1000, 2);
+                    $product->decrement('stock', $line['qty']);
+                    $afterStock = $beforeStock - $line['qty'];
+                    $decrementNotes[] = "{$product->sku}: {$beforeStock}→{$afterStock}";
+                }
 
-            $trace[] = [
-                'step' => 'COMMIT',
-                'status' => 'ok',
-                'detail' => __('pos.api.commit_detail', ['ms' => $durationMs]),
-            ];
+                $trace[] = [
+                    'step' => 'PRICE SNAPSHOT & ITEMS',
+                    'status' => 'ok',
+                    'detail' => __('pos.api.price_snapshot_detail', ['count' => count($preparedLines)]),
+                ];
 
-            return [
-                'transaction' => $transaction->toReceiptArray(),
-                'affected_product_ids' => $productIds,
-                'trace' => $trace,
-                'duration_ms' => $durationMs,
-            ];
-        }, 3);
+                $trace[] = [
+                    'step' => 'ATOMIC DECREMENT',
+                    'status' => 'ok',
+                    'detail' => __('pos.api.atomic_decrement_detail', ['notes' => implode(', ', $decrementNotes)]),
+                ];
+
+                $durationMs = round((microtime(true) - $startedAt) * 1000, 2);
+
+                $trace[] = [
+                    'step' => 'COMMIT',
+                    'status' => 'ok',
+                    'detail' => __('pos.api.commit_detail', ['ms' => $durationMs]),
+                ];
+
+                return [
+                    'transaction' => $transaction->toReceiptArray(),
+                    'affected_product_ids' => $productIds,
+                    'trace' => $trace,
+                    'duration_ms' => $durationMs,
+                ];
+            }, 3);
+        } catch (InsufficientStockException $e) {
+            Log::channel('pos_json')->warning('pos.checkout.stock_conflict', [
+                'event' => 'checkout.stock_conflict',
+                'payment_method' => $paymentMethod,
+                'shortage_count' => count($e->getShortages()),
+                'shortages' => array_map(
+                    static fn (array $item): array => [
+                        'product_id' => $item['product_id'],
+                        'sku' => $item['sku'],
+                        'requested_qty' => $item['requested_qty'],
+                        'available_stock' => $item['available_stock'],
+                    ],
+                    $e->getShortages()
+                ),
+                'duration_ms' => $e->getDurationMs(),
+            ]);
+
+            throw $e;
+        }
+
+        Log::channel('pos_json')->info('pos.checkout.committed', [
+            'event' => 'checkout.committed',
+            'invoice' => $result['transaction']['invoice_no'],
+            'item_count' => $result['transaction']['item_count'],
+            'total' => $result['transaction']['total_amount'],
+            'payment_method' => $result['transaction']['payment_method'],
+            'duration_ms' => $result['duration_ms'],
+        ]);
+
+        return $result;
     }
 
     /**
