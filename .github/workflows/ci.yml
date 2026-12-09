@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-postgres:
+    name: Backend & PHPUnit (PostgreSQL 16)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: projectcatalog_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d projectcatalog_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: projectcatalog_test
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres_ci_password
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, mbstring, bcmath, xml, curl, dom
+          coverage: none
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Prepare environment & application key
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+
+      - name: Lint PHP files & Vanilla JS
+        run: |
+          find app database routes tests -name '*.php' -print0 | xargs -0 -n1 php -l
+          node --check public/js/pos.js
+
+      - name: Run migrations & seed demo catalog on PostgreSQL 16
+        run: |
+          php artisan migrate --force --no-interaction
+          php artisan db:seed --force --no-interaction
+
+      - name: Verify EXPLAIN ANALYZE on checkout pessimistic row-level lock (PG16)
+        run: |
+          php -r '
+          $dsn = sprintf("pgsql:host=%s;port=%s;dbname=%s", getenv("DB_HOST"), getenv("DB_PORT"), getenv("DB_DATABASE"));
+          $pdo = new PDO($dsn, getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+
+          $stmt = $pdo->query("SELECT id FROM products WHERE sandbox_token = '\''SBX-PUBLIC'\'' ORDER BY id ASC LIMIT 3");
+          $ids = array_map("intval", $stmt->fetchAll(PDO::FETCH_COLUMN));
+          if (count($ids) < 2) {
+              fwrite(STDERR, "Expected seeded SBX-PUBLIC products before EXPLAIN ANALYZE.\n");
+              exit(1);
+          }
+
+          $placeholders = implode(", ", array_fill(0, count($ids), "?"));
+          $sql = "EXPLAIN ANALYZE SELECT id, sku, name, price, stock FROM products WHERE sandbox_token = ? AND id IN ({$placeholders}) ORDER BY id ASC FOR UPDATE";
+
+          $pdo->beginTransaction();
+          $explain = $pdo->prepare($sql);
+          $explain->execute(array_merge(["SBX-PUBLIC"], $ids));
+          $planLines = $explain->fetchAll(PDO::FETCH_COLUMN);
+          $pdo->rollBack();
+
+          echo "=== PostgreSQL 16 EXPLAIN ANALYZE (Pessimistic Checkout Lock) ===\n";
+          foreach ($planLines as $line) {
+              echo $line . "\n";
+          }
+
+          $planText = implode("\n", $planLines);
+          if (strpos($planText, "LockRows") === false) {
+              fwrite(STDERR, "Expected LockRows node in PostgreSQL FOR UPDATE plan.\n");
+              exit(1);
+          }
+          '
+
+      - name: Run full PHPUnit test suite against PostgreSQL 16
+        run: |
+          php -r '
+          require "vendor/autoload.php";
+          $app = require "bootstrap/app.php";
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+          $driver = Illuminate\Support\Facades\DB::connection()->getDriverName();
+          echo "Verified active DB driver: " . strtoupper($driver) . PHP_EOL;
+          if ($driver !== "pgsql") {
+              fwrite(STDERR, "Expected pgsql driver, got: {$driver}\n");
+              exit(1);
+          }
+          '
+          php artisan test --testdox
+
+  docker-build:
+    name: Multi-Stage Docker Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production app image (multi-stage)
+        run: docker build --target app -t projectcatalog:ci .
+
+      - name: Verify non-root user and required PHP extensions
+        run: |
+          docker run --rm --entrypoint sh projectcatalog:ci -c '
+            set -e
+            echo "Running as: $(id)"
+            test "$(id -u)" -eq 1000
+            php -v
+            for ext in pdo_pgsql pdo_mysql mbstring bcmath intl; do
+              php -m | grep -qi "^${ext}$" || { echo "Missing PHP extension: ${ext}" >&2; exit 1; }
+            done
+            php -m | grep -qi "Zend OPcache" || { echo "Missing Zend OPcache" >&2; exit 1; }
+            php-fpm -t
+          '
